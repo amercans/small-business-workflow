@@ -1,8 +1,44 @@
-# small-business-workflow
+# Small Business Workflow
 
-A self-hosted employee workflow panel for small businesses. Staff request leave, claim expenses and ask for advances or purchases; managers approve them, track equipment and invoices, and see where the money goes. It runs entirely on your own Cloudflare account (Workers, D1 and R2).
+[![CI](https://github.com/amercans/small-business-workflow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/amercans/small-business-workflow/actions/workflows/ci.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-39745a)](LICENSE)
+[![React 19](https://img.shields.io/badge/React-19-176b87)](#stack)
+[![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-e76f00)](#deploying-to-cloudflare)
 
-The interface ships in English and Turkish, and new languages are added with a single file.
+Manage staff requests, client work and invoices in one self-hosted panel. Employees can request leave or submit expenses. Managers can approve requests, track equipment and see monthly income and costs.
+
+Runs on your own Cloudflare account with Workers, D1 and R2. Available in English and Turkish.
+
+[Try the demo locally](#local-development) · [Deploy to Cloudflare](#deploying-to-cloudflare) · [Release notes](https://github.com/amercans/small-business-workflow/releases/tag/v0.2.0)
+
+[![Monthly overview of income, costs and margin](docs/images/overview.png)](docs/images/overview.png)
+
+*The dashboard and gallery use fictional names, amounts and records.*
+
+## What's new in v0.2.0
+
+- **Review invoices in batches.** Drop up to 20 PDFs, check the suggested fields and save each invoice. Text extraction runs in your browser.
+- **Track recurring work.** Break jobs into priced line items, repeat monthly work and export filtered results to Excel or Word.
+- **Confirm payments.** Employees can record when they receive payment for an approved expense or advance.
+
+Existing installations need two database migrations. [Read the upgrade steps](#upgrading-an-existing-installation) or [see the full changelog](CHANGELOG.md).
+
+## Screenshots
+
+Select an image to open it at full size.
+
+| Client jobs | Invoices |
+| --- | --- |
+| [![Client jobs and prices](docs/images/jobs.png)](docs/images/jobs.png) | [![Invoice list](docs/images/invoices.png)](docs/images/invoices.png) |
+| **Approvals** | **Leave calendar** |
+| [![Requests awaiting approval](docs/images/approvals.png)](docs/images/approvals.png) | [![Team leave calendar](docs/images/calendar.png)](docs/images/calendar.png) |
+
+<details>
+<summary>Equipment and software inventory</summary>
+
+[![Equipment and software inventory](docs/images/inventory.png)](docs/images/inventory.png)
+
+</details>
 
 ## Features
 

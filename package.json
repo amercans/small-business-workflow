@@ -1,6 +1,6 @@
 {
   "name": "small-business-workflow",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Self-hosted employee workflow panel for small businesses: leave, expenses, approvals, inventory and invoices on Cloudflare Workers, D1 and R2.",
   "license": "MIT",
   "private": true,

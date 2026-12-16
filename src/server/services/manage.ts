@@ -10,7 +10,7 @@ import type { MonthData, OverviewData } from '#/data/finance'
 import { breakdownTotal, monthLong } from '#/lib/finance'
 import type { AppUser } from '#/data/users'
 import { checkEmailDomain, normalizeEmail } from '#/lib/email'
-import { describeInvoiceChange, normalizeFirm, receivablesOf, booksStart, isBeforeBooks, type InvoiceSnap } from '#/lib/invoice'
+import { describeInvoiceChange, receivablesOf, booksStart, isBeforeBooks, type InvoiceSnap } from '#/lib/invoice'
 import { agreementSchema, assetEditSchema, assetSchema, assignSchema, digitalSchema, seatSchema, FIXED_KINDS, fixedCostSchema, fxSchema, invoiceEditSchema, invoiceSchema, settleSchema, monthlyBase, userSchema, type DigitalCurrency, type DigitalKind, type DigitalPeriod, type FixedKind, type FxRates } from '#/lib/manageSchemas'
 import type { DigitalAsset } from '#/data/digital'
 import { z } from 'zod'
@@ -22,6 +22,7 @@ import { rateOn, storedRates, storeRatesStmt } from '../fx'
 import { linkedInvoices, linkStatements, mustLink, targetNames } from './invoiceLinks'
 import { approvedInvoiceMail } from '../accounting'
 import { consumeTokens, initialApproval, invoicePendingMails } from './invoiceApproval'
+import { canReadInvoice, hasInvoiceDuplicate, invoiceOptions, resolveInvoiceFirm } from './invoiceDirectory'
 import { pendingCounts } from '../db/requests'
 import { allUsers } from '../db/users'
 import { dropUserSessions } from '../auth/accounts'
@@ -59,13 +60,14 @@ interface InvoiceRow {
   vat_minor: number
   version: number
   cost_kind: 'direct' | 'overhead' | null
+  firm_id: string | null
   file_id: string | null
   file_name: string | null
   approval_status: 'pending' | 'approved' | 'rejected'
   decision_note: string | null
 }
 
-const INVOICE_SELECT = `SELECT i.id, i.direction, i.invoice_no, i.counterparty, i.invoice_date, i.due_on, i.vat_rate_bp, i.net_base_minor, i.vat_base_minor,
+const INVOICE_SELECT = `SELECT i.id, i.firm_id, i.direction, i.invoice_no, i.counterparty, i.invoice_date, i.due_on, i.vat_rate_bp, i.net_base_minor, i.vat_base_minor,
     i.settled_on, i.uploaded_by, i.currency, i.fx_rate_micro, i.net_minor, i.vat_minor, i.version, i.cost_kind, i.approval_status, i.decision_note,
     (SELECT a.id FROM attachments a WHERE a.invoice_id = i.id AND a.archived_at IS NULL ORDER BY a.created_at LIMIT 1) AS file_id,
     (SELECT a.original_name FROM attachments a WHERE a.invoice_id = i.id AND a.archived_at IS NULL ORDER BY a.created_at LIMIT 1) AS file_name
@@ -93,6 +95,7 @@ const toInvoice = (r: InvoiceRow, items: Invoice['items'], links: Invoice['links
   direction: r.direction,
   no: r.invoice_no,
   firm: r.counterparty,
+  firmId: r.firm_id ?? undefined,
   date: r.invoice_date,
   net: r.net_base_minor / 100,
   vatRate: (r.vat_rate_bp ?? 0) / 100,
@@ -150,11 +153,13 @@ async function invoiceLinkNames(ctx: Ctx, scope: { id: string } | { uploadedBy: 
 export async function listInvoices(ctx: Ctx): Promise<Invoice[]> {
   must(ctx.user, { a: 'invoice.list' })
   const all = authorize(ctx.user, { a: 'invoice.read', uploadedBy: '' }).ok
+  const expanded = !all && (await invoiceOptions(ctx.db)).allIncomingForUploaders
   const stmt = all
     ? ctx.db.prepare(`${INVOICE_SELECT} WHERE i.archived_at IS NULL ORDER BY i.invoice_date DESC, i.created_at DESC`)
-    : ctx.db.prepare(`${INVOICE_SELECT} WHERE i.archived_at IS NULL AND i.uploaded_by = ? ORDER BY i.invoice_date DESC, i.created_at DESC`).bind(ctx.user.id)
+    : expanded ? ctx.db.prepare(`${INVOICE_SELECT} WHERE i.archived_at IS NULL AND i.direction = 'in' ORDER BY i.invoice_date DESC, i.created_at DESC`)
+    : ctx.db.prepare(`${INVOICE_SELECT} WHERE i.archived_at IS NULL AND i.direction = 'in' AND i.uploaded_by = ? ORDER BY i.invoice_date DESC, i.created_at DESC`).bind(ctx.user.id)
   const rows = (await stmt.all<InvoiceRow>()).results
-  const scope = all ? 'all' : { uploadedBy: ctx.user.id }
+  const scope = all || expanded ? 'all' : { uploadedBy: ctx.user.id }
   const [items, links] = await Promise.all([invoiceItems(ctx, scope), invoiceLinkNames(ctx, scope)])
   return rows.map((r) => toInvoice(r, items.get(r.id) ?? [], links.get(r.id) ?? []))
 }
@@ -215,6 +220,7 @@ export async function createInvoice(ctx: Ctx, input: FormInput): Promise<{ ok: t
   const netTry = isBaseCurrency(currency) ? net : toBaseMinor(net, fxMicro)
   const vatTry = isBaseCurrency(currency) ? vat : toBaseMinor(vat, fxMicro)
   const firm = v.firm.trim().replace(/\s+/g, ' ')
+  const firmId = await resolveInvoiceFirm(db, firm)
   const ap = initialApproval(user, v.direction, v.date, nowIso())
   const stmts: Stmt[] = [
     assertion(
@@ -225,11 +231,11 @@ export async function createInvoice(ctx: Ctx, input: FormInput): Promise<{ ok: t
     ),
     db
       .prepare(
-        `INSERT INTO invoices (id, direction, invoice_no, counterparty, invoice_date, due_on, currency, fx_rate_micro, vat_rate_bp, net_minor, vat_minor, net_base_minor, vat_base_minor, cost_kind, uploaded_by, created_by, updated_by,
+        `INSERT INTO invoices (id, firm_id, direction, invoice_no, counterparty, invoice_date, due_on, currency, fx_rate_micro, vat_rate_bp, net_minor, vat_minor, net_base_minor, vat_base_minor, cost_kind, uploaded_by, created_by, updated_by,
            approval_status, auto_approved, decided_by, decided_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .bind(id, v.direction, v.no.trim(), firm, v.date, v.direction === 'out' ? (v.due ?? null) : null, currency, fxMicro, v.vatRate * 100, net, vat, netTry, vatTry, v.direction === 'in' ? (v.costKind ?? null) : null, user.id, user.id, user.id,
+      .bind(id, firmId, v.direction, v.no.trim(), firm, v.date, v.direction === 'out' ? (v.due ?? null) : null, currency, fxMicro, v.vatRate * 100, net, vat, netTry, vatTry, v.direction === 'in' ? (v.costKind ?? null) : null, user.id, user.id, user.id,
         ap.status, ap.auto, ap.decidedBy, ap.decidedAt),
     insertAttachment(db, file, 'invoice_file', { invoiceId: id }, user.id),
     audit(db, { actorId: user.id, action: 'invoice.create', entityType: 'invoice', entityId: id, after: { direction: v.direction, no: v.no.trim(), firm, date: v.date, net, costKind: v.costKind ?? null, ...(!isBaseCurrency(currency) ? { currency, fxRateMicro: fxMicro, fxSource, netBaseMinor: netTry } : {}) } }),
@@ -259,8 +265,7 @@ export async function createInvoice(ctx: Ctx, input: FormInput): Promise<{ ok: t
   }
   if (v.links?.length) stmts.push(...linkStatements(db, user.id, id, v.links, false, await targetNames(db, user, v.links)))
   if (ap.status === 'pending') stmts.push(...(await invoicePendingMails(db, { id, uploadedBy: user.id, firm, no: v.no.trim(), totalMinor: netTry + vatTry })))
-  const same = (await db.prepare(`SELECT counterparty FROM invoices WHERE direction = ? AND invoice_no = ? AND archived_at IS NULL`).bind(v.direction, v.no.trim()).all<{ counterparty: string }>()).results
-  if (same.some((s) => normalizeFirm(s.counterparty) === normalizeFirm(firm))) return fail(t('server.invoices.duplicate'), 'no')
+  if (await hasInvoiceDuplicate(db, { direction: v.direction, no: v.no, firm, firmId })) return fail(t('server.invoices.duplicate'), 'no')
 
   const err = await commit(ctx, stmts, [file], {
     invoice_duplicate: fail(t('server.invoices.duplicate'), 'no'),
@@ -282,6 +287,7 @@ export async function createInvoice(ctx: Ctx, input: FormInput): Promise<{ ok: t
 }
 
 interface EditRow {
+  firm_id: string | null
   id: string
   approval_status: 'pending' | 'approved' | 'rejected'
   decided_by: string | null
@@ -315,7 +321,7 @@ export async function updateInvoice(ctx: Ctx, input: unknown): Promise<{ ok: tru
   if (!p.ok) return p.res
   const v = p.data
   const row = await db
-    .prepare(`SELECT id, direction, invoice_no, counterparty, invoice_date, due_on, currency, fx_rate_micro, vat_rate_bp, net_minor, vat_minor, net_base_minor, vat_base_minor, cost_kind, settled_on, uploaded_by, version, archived_at, approval_status, decided_by FROM invoices WHERE id = ?`)
+    .prepare(`SELECT id, firm_id, direction, invoice_no, counterparty, invoice_date, due_on, currency, fx_rate_micro, vat_rate_bp, net_minor, vat_minor, net_base_minor, vat_base_minor, cost_kind, settled_on, uploaded_by, version, archived_at, approval_status, decided_by FROM invoices WHERE id = ?`)
     .bind(v.id)
     .first<EditRow>()
   if (!row) return fail(t('server.invoices.notFound'))
@@ -378,8 +384,8 @@ export async function updateInvoice(ctx: Ctx, input: unknown): Promise<{ ok: tru
     after.currency = now.currency
   }
 
-  const same = (await db.prepare(`SELECT counterparty FROM invoices WHERE id <> ? AND direction = ? AND invoice_no = ? AND archived_at IS NULL`).bind(v.id, row.direction, no).all<{ counterparty: string }>()).results
-  if (same.some((s) => normalizeFirm(s.counterparty) === normalizeFirm(firm))) return fail(t('server.invoices.duplicate'), 'no')
+  const firmId = firm === row.counterparty ? row.firm_id : await resolveInvoiceFirm(db, firm)
+  if (await hasInvoiceDuplicate(db, { id: v.id, direction: row.direction, no, firm, firmId })) return fail(t('server.invoices.duplicate'), 'no')
 
   const nowIso_ = nowIso()
   const crosses = row.direction === 'in' && dateChanged && isBeforeBooks(row.invoice_date) !== isBeforeBooks(v.date)
@@ -394,10 +400,10 @@ export async function updateInvoice(ctx: Ctx, input: unknown): Promise<{ ok: tru
       assertion(db, 'invoice_duplicate', `EXISTS (SELECT 1 FROM invoices WHERE id <> ? AND direction = ? AND archived_at IS NULL AND invoice_no = ? AND lower(counterparty) = lower(?))`, v.id, row.direction, no, firm),
       db
         .prepare(
-          `UPDATE invoices SET invoice_no = ?, counterparty = ?, invoice_date = ?, due_on = ?, currency = ?, fx_rate_micro = ?, vat_rate_bp = ?, net_minor = ?, vat_minor = ?, net_base_minor = ?, vat_base_minor = ?, cost_kind = ?,
+          `UPDATE invoices SET invoice_no = ?, counterparty = ?, firm_id = ?, invoice_date = ?, due_on = ?, currency = ?, fx_rate_micro = ?, vat_rate_bp = ?, net_minor = ?, vat_minor = ?, net_base_minor = ?, vat_base_minor = ?, cost_kind = ?,
            updated_at = ?, updated_by = ?, version = version + 1 WHERE id = ? AND version = ? AND archived_at IS NULL`,
         )
-        .bind(no, firm, v.date, due, v.currency, fxMicro, v.vatRate * 100, net, vat, netTry, vatTry, costKind, nowIso_, user.id, v.id, v.version),
+        .bind(no, firm, firmId, v.date, due, v.currency, fxMicro, v.vatRate * 100, net, vat, netTry, vatTry, costKind, nowIso_, user.id, v.id, v.version),
       ...(ap
         ? [
             db
@@ -437,7 +443,7 @@ export async function invoiceHistory(ctx: Ctx, id: string): Promise<InvoiceHisto
   const { db, user } = ctx
   const inv = await db.prepare(`SELECT uploaded_by, direction, invoice_no, counterparty FROM invoices WHERE id = ?`).bind(id).first<{ uploaded_by: string; direction: 'in' | 'out'; invoice_no: string; counterparty: string }>()
   if (!inv) throw new HttpError(404, t('server.notFound'))
-  must(user, { a: 'invoice.read', uploadedBy: inv.uploaded_by })
+  if (!(await canReadInvoice(db, user, { uploadedBy: inv.uploaded_by, direction: inv.direction }))) throw new HttpError(404, t('server.notFound'))
   const rows = (
     await db
       .prepare(

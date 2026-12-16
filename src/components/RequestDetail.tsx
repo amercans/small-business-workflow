@@ -4,6 +4,7 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { Icon } from './Icon'
 import { FileField } from './FileField'
 import { addLeaveReport, cancelRequest, closeAdvance, type MyRequest, type RequestStatus } from '#/data/home'
+import { markPaid } from '#/data/approvals'
 import { clientError } from '#/lib/clientError'
 import { lastRequestsSearch } from '#/lib/requestsFilter'
 import { t } from '#/i18n'
@@ -68,6 +69,7 @@ function SectionTitle({ children }: { children: string }) {
 
 export function RequestDetail({ r, statusLabel, back, requesterName, canCancel }: { r: MyRequest; statusLabel: Record<RequestStatus, string>; back: 'mine' | 'all'; requesterName?: string; canCancel: boolean }) {
   const router = useRouter()
+  const [paying, setPaying] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [closing, setClosing] = useState(false)
   const [closeNote, setCloseNote] = useState('')
@@ -76,6 +78,17 @@ export function RequestDetail({ r, statusLabel, back, requesterName, canCancel }
   const [report, setReport] = useState<File | null>(null)
   const [reportError, setReportError] = useState('')
   const d = r.detail
+
+  async function doPay() {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    const result = await markPaid(r.id)
+    if (!result.ok) setError(result.error)
+    else setPaying(false)
+    await router.invalidate()
+    setBusy(false)
+  }
 
   async function doClose() {
     setBusy(true)
@@ -314,6 +327,12 @@ export function RequestDetail({ r, statusLabel, back, requesterName, canCancel }
           )}
         </div>
       )}
+
+      {back === 'mine' && r.status === 'approved' && (r.type === 'expense' || r.type === 'advance') && (
+        <div className="mt-5"><button type="button" className="btn btn-pri" disabled={busy} onClick={() => { setError(''); setPaying(true) }}>{t('jobsWorkflow.pay')}</button></div>
+      )}
+      {error && <p role="alert" className="mt-3 text-small text-status-rejected">{error}</p>}
+      <ConfirmDialog open={paying} title={t('jobsWorkflow.payTitle')} body={t('jobsWorkflow.payBody', { title: r.title, amount: r.amount })} confirmLabel={t('jobsWorkflow.payConfirm')} cancelLabel={t('jobsWorkflow.cancel')} busy={busy} onConfirm={doPay} onCancel={() => { if (!busy) setPaying(false) }}>{error && <p role="alert" className="mt-3 text-small text-status-rejected">{error}</p>}</ConfirmDialog>
 
       <ConfirmDialog
         open={closing}

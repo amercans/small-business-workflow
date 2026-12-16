@@ -100,9 +100,9 @@ Providers: `MAIL_MODE=log` writes to the Worker log, `resend` sends through the 
 | Cron | Work |
 | --- | --- |
 | every 15 minutes | deliver queued emails; fetch missing exchange rates |
-| daily 06:00 UTC | reminders (pending approvals, expiring agreements, software renewals), expired session cleanup, exchange rates |
+| daily 06:00 UTC | reminders (pending approvals, expiring agreements, software renewals), expired session cleanup, recurring jobs for this month and next, exchange rates |
 | 14:00 UTC on days 28–31 | on the last day of the month, queue the monthly invoice bundle for accounting |
 
 ## Testing
 
-Vitest runs against an in-memory SQLite database created from the real migration (`src/server/db/testing.ts`), with the same batch semantics as D1. Suites cover authorization for every role, request and approval flows, invoices, jobs, reports, email rendering and delivery, authentication, and static checks over the source (every server function uses `authed`, SQL stays in the server layer, the Worker entry exports only its handler).
+Vitest runs against an in-memory SQLite database created from the real migrations (`src/server/db/testing.ts`), with the same batch semantics as D1. Suites cover authorization for every role, request and approval flows, invoices, jobs, reports, email rendering and delivery, authentication, and static checks over the source (every server function uses `authed`, SQL stays in the server layer, the Worker entry exports only its handler).

@@ -4,29 +4,30 @@ import { Icon, type IconName } from '#/components/Icon'
 import { InvoicePill, TitleRow } from '#/components/InvoicePill'
 import { JobSheet, type JobTarget } from '#/components/JobSheet'
 import { JobsSummaryView } from '#/components/JobsSummary'
+import { MoneyInput } from '#/components/MoneyInput'
 import { Segmented } from '#/components/Segmented'
-import { loadJobs, loadJobsSummary, type Job, type PricedJob } from '#/data/jobs'
+import { loadJobs, loadJobsSummary, saveJobAmount, type Job, type PricedJob } from '#/data/jobs'
 import { monthLong } from '#/lib/finance'
 import { guard } from '#/lib/guard'
-import { jobTypeLabel, type JobKind } from '#/lib/jobs'
+import { foldJobText, jobTypeLabel, type JobKind } from '#/lib/jobs'
 import { formatDay, isValidISO } from '#/lib/leave'
-import { formatMoney, formatMoneyRounded } from '#/lib/money'
+import { formatAmount, parseMoney, formatMoney, formatMoneyRounded } from '#/lib/money'
 import { useSession } from '#/lib/useSession'
 import { intlLocale, t, tn } from '#/i18n'
 
-type Search = { from?: string; to?: string; view?: 'summary' }
+type Search = { from?: string; to?: string; view?: 'summary'; allMonths?: boolean; sort?: 'dateAsc' | 'dateDesc' | 'amountAsc' | 'amountDesc' }
 
 export const Route = createFileRoute('/jobs')({
   validateSearch: (s: Record<string, unknown>): Search => {
     const ok = (v: unknown): v is string => typeof v === 'string' && isValidISO(v)
     const period = ok(s.from) && ok(s.to) && s.from <= s.to ? { from: s.from, to: s.to } : {}
-    return s.view === 'summary' ? { ...period, view: 'summary' } : period
+    return { ...period, ...(s.view === 'summary' ? { view: 'summary' as const } : {}), ...(s.allMonths === true ? { allMonths: true } : {}), ...(['dateAsc', 'dateDesc', 'amountAsc', 'amountDesc'].includes(String(s.sort)) ? { sort: s.sort as Search['sort'] } : {}) }
   },
   beforeLoad: guard('jobs'),
-  loaderDeps: ({ search }) => ({ from: search.from, to: search.to, view: search.view }),
+  loaderDeps: ({ search }) => ({ from: search.from, to: search.to, view: search.view, allMonths: search.allMonths, sort: search.sort }),
   loader: async ({ deps }) => {
-    const page = await loadJobs({ data: deps.from && deps.to ? { from: deps.from, to: deps.to } : {} })
-    const summary = deps.view === 'summary' && page.money ? await loadJobsSummary(page.period) : null
+    const page = await loadJobs({ data: { ...deps, ...(deps.from && deps.to ? { from: deps.from, to: deps.to } : {}) } })
+    const summary = deps.view === 'summary' && page.money ? await loadJobsSummary({ ...page.period, allMonths: deps.allMonths, sort: deps.sort }) : null
     return { page, summary }
   },
   component: Jobs,
@@ -54,7 +55,7 @@ const periodLabel = (p: { from: string; to: string }) =>
       : `${dayYear(p.from)} – ${dayYear(p.to)}`
 
 const tl = (n: number) => (Number.isInteger(n) ? formatMoneyRounded(n) : formatMoney(n))
-const fold = (s: string) => s.toLocaleLowerCase(intlLocale())
+const fold = foldJobText
 
 function Jobs() {
   const { page, summary } = Route.useLoaderData()
@@ -76,6 +77,8 @@ function Jobs() {
   const [client, setClient] = useState<string | null>(null)
   const [kind, setKind] = useState<JobKind | null>(null)
   const [noAmount, setNoAmount] = useState(false)
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [editing, setEditing] = useState<string | null>(null)
   const [group, setGroup] = useState(false)
 
   const jobs: Job[] = page.jobs
@@ -92,7 +95,7 @@ function Jobs() {
       (!client || j.client === client) &&
       (!kind || j.kind === kind) &&
       (!noAmount || missing(j)) &&
-      (!query || fold([j.title, j.client, j.unit ?? ''].join(' ')).includes(query)),
+      (!query || fold([j.title, j.client, j.unit ?? '', j.note ?? '', ...(j.items ?? []).flatMap(i => [i.title, i.unit ?? ''])].join(' ')).includes(query)),
   )
   const filtering = !!(q.trim() || client || kind || noAmount)
   const clear = () => {
@@ -104,7 +107,7 @@ function Jobs() {
 
   const firmCount = new Set(jobs.map((j) => j.client)).size
   const amounts = jobs.map((j) => (notBillable(j) ? null : priced(j)?.amount)).filter((a): a is number => a != null)
-  const total = amounts.reduce((sum, a) => sum + a, 0)
+  const total = amounts.reduce((sum, a) => sum + Math.round(a * 100), 0) / 100
   const missingCount = jobs.filter(missing).length
   const notBillableCount = jobs.filter(notBillable).length
 
@@ -117,9 +120,9 @@ function Jobs() {
   const kindCounts = count((j) => j.kind)
 
   const period = page.period
-  const setPeriod = (p: { from: string; to: string }) => void navigate({ search: (s) => ({ ...s, ...p }), replace: true })
+  const setPeriod = (p: { from: string; to: string }) => void navigate({ search: (s) => ({ ...s, ...p, allMonths: undefined }), replace: true })
   const view: 'list' | 'summary' = page.money && search.view === 'summary' ? 'summary' : 'list'
-  const setView = (v: 'list' | 'summary') => void navigate({ search: { from: page.period.from, to: page.period.to, ...(v === 'summary' ? { view: 'summary' as const } : {}) }, replace: true })
+  const setView = (v: 'list' | 'summary') => void navigate({ search: { ...search, from: page.period.from, to: page.period.to, view: v === 'summary' ? 'summary' : undefined }, replace: true })
   const pick = (c: string) => {
     setQ('')
     setKind(null)
@@ -135,39 +138,27 @@ function Jobs() {
 
   const row = (j: Job) => {
     const pj = priced(j)
+    const hasItems = !!j.items?.length
     return (
       <div key={j.id} role="listitem" className="data-row">
-        <button type="button" data-k={`job-${j.id}`} onClick={() => openSheet(j)} className="grid w-full cursor-pointer items-center text-left gap-x-4.5 gap-y-1.5 px-4.5 py-2.75 max-lg:grid-cols-[minmax(0,1fr)_auto]! lg:min-h-14.5" style={{ gridTemplateColumns: template }}>
-          <span className="min-w-0">
-            <b className="block text-row font-semibold tracking-[-0.012em]">
-              <TitleRow pills={j.hasInvoice && <InvoicePill />}>{j.title}</TitleRow>
-            </b>
-            <span className="mt-0.75 flex items-center gap-1.5 text-micro text-faint lg:hidden">
-              <span className="min-w-0 truncate">{[j.client, kindName(j.kind), rowDate(j)].filter(Boolean).join(' · ')}</span>
-              {!j.end && <DateCell j={j} />}
+        <div className="grid items-center gap-x-4.5 gap-y-1.5 px-4.5 py-2.75 max-lg:grid-cols-[minmax(0,1fr)_auto]!" style={{ gridTemplateColumns: template }}>
+          <button type="button" data-k={`job-${j.id}`} onClick={() => openSheet(j)} className="grid min-w-0 w-full cursor-pointer items-center text-left gap-x-4.5 max-lg:block lg:col-span-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,13.75rem)_9.5rem]">
+            <span className="min-w-0">
+              <b className="block text-row font-semibold tracking-[-0.012em]"><TitleRow pills={j.hasInvoice && <InvoicePill />}>{j.title}</TitleRow></b>
+              <span className="mt-0.75 block text-micro text-faint">{kindName(j.kind)}<span className="lg:hidden"> · {j.client} · {rowDate(j)}</span></span>
             </span>
-            <span className="mt-0.75 flex items-center gap-1.25 text-micro text-faint max-lg:hidden">
-              <Icon name="jobs" size={13} strokeWidth={1.7} className="text-faint-2" />
-              <span className="font-medium text-muted">{kindName(j.kind)}</span>
-            </span>
-          </span>
-          <span className="min-w-0 truncate text-ui text-ink max-lg:hidden">{j.client}</span>
-          <span className="text-link text-muted max-lg:hidden">
-            <DateCell j={j} />
-          </span>
-          {money && (
-            <span className="text-right">
-              {pj!.notBillable ? (
-                <span className="text-small whitespace-nowrap text-faint">{t('jobs.list.notBillable')}</span>
-              ) : pj!.amount == null ? (
-                <AmountChip onOpen={() => openSheet(j, 'amount')} />
-              ) : (
-                <span className="num text-ui font-medium">{tl(pj!.amount)}</span>
-              )}
-            </span>
-          )}
-          <span aria-hidden="true" className="hidden lg:block" />
-        </button>
+            <span className="min-w-0 truncate text-ui text-ink max-lg:hidden">{j.client}</span>
+            <span className="text-link text-muted max-lg:hidden"><DateCell j={j} /></span>
+          </button>
+          {money && <button type="button" aria-label={`${t('jobs.sheet.amount')}: ${j.title}`} className="num text-right text-ui font-medium" onClick={() => hasItems || pj!.notBillable ? openSheet(j, 'amount') : setEditing(editing === j.id ? null : j.id)}>
+            {pj!.notBillable ? t('jobs.list.notBillable') : pj!.amount == null ? t('jobs.list.enterAmount') : tl(pj!.amount)}
+          </button>}
+          {hasItems ? <button type="button" aria-expanded={expanded.has(j.id)} aria-controls={`job-items-${j.id}`} aria-label={`${t(expanded.has(j.id) ? 'jobsWorkflow.collapse' : 'jobsWorkflow.expand')}: ${j.title}`} className="text-muted" onClick={() => setExpanded(previous => { const next = new Set(previous); if (next.has(j.id)) next.delete(j.id); else next.add(j.id); return next })}><Icon name="chev" size={16} className={expanded.has(j.id) ? '-rotate-90' : 'rotate-90'} /></button> : <span />}
+        </div>
+        {editing === j.id && pj && <InlineAmount key={`${j.id}-${j.version}`} job={pj} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void router.invalidate() }} />}
+        {hasItems && expanded.has(j.id) && <ul id={`job-items-${j.id}`} className="m-0 list-none border-t border-hairline px-7 py-2">
+          {j.items!.map(item => <li key={item.id} className="flex items-center justify-between gap-3 py-2 text-link"><span>{item.title}{item.unit && <small className="ml-2 text-faint">{item.unit}</small>}</span>{money && <span className="num">{pj!.notBillable ? t('jobs.list.notBillable') : item.amount == null ? '—' : tl(item.amount)}</span>}</li>)}
+        </ul>}
       </div>
     )
   }
@@ -182,7 +173,7 @@ function Jobs() {
         <div className="max-sm:order-1 max-sm:mr-auto">
           <h1 className="text-display-sm font-semibold sm:text-display">{t('jobs.list.title')}</h1>
           <p className="mt-1.5 text-label text-muted sm:mt-2.5">
-            {periodLabel(period)} · {tn('jobs.list.jobCount', jobs.length)} · {tn('jobs.list.clientCount', new Set(jobs.map((j) => j.client)).size)}
+            {search.allMonths ? t('jobsWorkflow.allMonths') : periodLabel(period)} · {tn('jobs.list.jobCount', jobs.length)} · {tn('jobs.list.clientCount', new Set(jobs.map((j) => j.client)).size)}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 max-sm:contents">
@@ -203,6 +194,14 @@ function Jobs() {
           {flash}
         </p>
       )}
+
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-link"><input type="checkbox" checked={search.allMonths === true} onChange={e => void navigate({ search: { ...search, allMonths: e.target.checked || undefined }, replace: true })} />{t('jobsWorkflow.allMonths')}</label>
+        <select className="input w-auto!" aria-label={t('jobsWorkflow.sort')} value={search.sort ?? 'dateDesc'} onChange={e => void navigate({ search: { ...search, sort: e.target.value as Search['sort'] }, replace: true })}>
+          {(['dateDesc', 'dateAsc', ...(money ? ['amountDesc', 'amountAsc'] as const : [])] as const).map(value => <option key={value} value={value}>{t(`jobsWorkflow.${value}`)}</option>)}
+        </select>
+        {money && (['xlsx', 'docx'] as const).map(format => { const params = new URLSearchParams({ from: period.from, to: period.to, sort: search.sort ?? 'dateDesc', allMonths: String(search.allMonths === true), q: view === 'list' ? q : '', ...(view === 'list' && client ? { client } : {}), ...(view === 'list' && kind ? { kind } : {}), noAmount: String(view === 'list' && noAmount) }); return <a key={format} className="btn btn-sec" href={`/exports/jobs.${format}?${params}`}>{t(format === 'xlsx' ? 'jobsWorkflow.excel' : 'jobsWorkflow.word')}</a> })}
+      </div>
 
       {money && (
         <div className="mt-3 sm:mt-5">
@@ -300,7 +299,7 @@ function Jobs() {
             </div>
           ) : groups ? (
             groups.map((g) => {
-              const sum = g.jobs.reduce((acc, j) => acc + (priced(j)?.amount ?? 0), 0)
+              const sum = g.jobs.reduce((acc, j) => acc + Math.round((priced(j)?.amount ?? 0) * 100), 0) / 100
               const none = g.jobs.filter(missing).length
               return (
                 <div key={g.client}>
@@ -342,7 +341,7 @@ function Jobs() {
               </>
             )}
           </span>
-          <span>{t('jobs.list.byEndDate')} · {periodLabel(period)}</span>
+          <span>{t('jobs.list.byEndDate')} · {search.allMonths ? t('jobsWorkflow.allMonths') : periodLabel(period)}</span>
         </div>
       </div>
       </>
@@ -402,19 +401,6 @@ function DateCell({ j }: { j: Job }) {
   )
 }
 
-function AmountChip({ onOpen }: { onOpen: () => void }) {
-  return (
-    <span
-      onClick={(e) => {
-        e.stopPropagation()
-        onOpen()
-      }}
-      className="inline-flex h-6 items-center gap-1.25 rounded-full bg-blue/18 px-2.25 pl-1.75 text-[0.71875rem] font-semibold whitespace-nowrap text-blue-ink shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--color-blue-ink)_18%,transparent)]">
-      <Icon name="plus" size={11} strokeWidth={2.4} />
-      {t('jobs.list.enterAmount')}
-    </span>
-  )
-}
 
 function ChipMenu({
   label,
@@ -544,6 +530,7 @@ function PeriodPicker({
           }}
           className="absolute top-[calc(100%+0.5rem)] right-0 z-30 flex w-72 flex-col gap-3 rounded-2xl bg-surface/96 p-4 shadow-sheet backdrop-blur-xl"
         >
+          <label className="flex flex-col gap-1.5 text-small font-medium text-muted">{t('jobsWorkflow.month')}<input type="month" className="input" value={from.slice(0, 7)} onChange={e => { if (/^\d{4}-(0[1-9]|1[0-2])$/.test(e.target.value)) { const p = monthOf(Number(e.target.value.slice(0, 4)), Number(e.target.value.slice(5, 7))); setFrom(p.from); setTo(p.to) } }} /></label>
           <p className="text-small text-faint">{t('jobs.period.help')}</p>
           <label className="flex flex-col gap-1.5 text-small font-medium text-muted">
             {t('jobs.period.from')}
@@ -560,4 +547,23 @@ function PeriodPicker({
       )}
     </div>
   )
+}
+
+function InlineAmount({ job, onClose, onSaved }: { job: PricedJob; onClose: () => void; onSaved: () => void }) {
+  const [value, setValue] = useState(job.amount == null ? '' : formatAmount(job.amount))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  return <form className="flex flex-wrap items-end gap-2 border-t border-hairline px-4.5 py-3" onSubmit={async e => {
+    e.preventDefault()
+    if (busy) return
+    setBusy(true); setError('')
+    const result = await saveJobAmount({ id: job.id, version: job.version, amount: parseMoney(value) })
+    setBusy(false)
+    if (!result.ok) setError(result.error); else onSaved()
+  }}>
+    <label className="max-w-48 text-small">{t('jobs.sheet.amount')}<MoneyInput value={value} onChange={setValue} /></label>
+    <button className="btn btn-pri" disabled={busy}>{t('jobsWorkflow.saveAmount')}</button>
+    <button type="button" className="btn btn-sec" disabled={busy} onClick={onClose}>{t('jobsWorkflow.cancel')}</button>
+    {error && <p role="alert" className="w-full text-small text-status-rejected">{error}</p>}
+  </form>
 }

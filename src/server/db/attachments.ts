@@ -42,6 +42,7 @@ interface Row {
   is_sensitive: number
   invoice_id: string | null
   agreement_id: string | null
+  inv_direction: 'in' | 'out' | null
   inv_uploaded_by: string | null
   req_requester: string | null
   req_type: RequestKind | null
@@ -52,7 +53,7 @@ export async function attachmentForRead(db: Db, id: string): Promise<AttachmentF
   const r = await db
     .prepare(
       `SELECT a.r2_key, a.original_name, a.content_type, a.is_sensitive, a.invoice_id, a.agreement_id,
-              i.uploaded_by AS inv_uploaded_by,
+              i.uploaded_by AS inv_uploaded_by, i.direction AS inv_direction,
               r.requester_id AS req_requester, r.type AS req_type, r.status AS req_status
        FROM attachments a
        LEFT JOIN request_items it ON it.id = a.request_item_id
@@ -67,7 +68,7 @@ export async function attachmentForRead(db: Db, id: string): Promise<AttachmentF
   if (r.req_requester && r.req_type && r.req_status) {
     parent = { kind: 'request', request: { requesterId: r.req_requester, type: r.req_type, status: r.req_status }, sensitive: r.is_sensitive === 1 }
   } else if (r.invoice_id && r.inv_uploaded_by) {
-    parent = { kind: 'invoice', uploadedBy: r.inv_uploaded_by }
+    parent = { kind: 'invoice', uploadedBy: r.inv_uploaded_by, direction: r.inv_direction ?? undefined }
   } else if (r.agreement_id) {
     parent = { kind: 'agreement' }
   } else return null

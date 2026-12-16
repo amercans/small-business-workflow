@@ -25,7 +25,7 @@ export interface RequestRes {
 
 export type AttachmentParent =
   | { kind: 'request'; request: RequestRes; sensitive: boolean }
-  | { kind: 'invoice'; uploadedBy: string }
+  | { kind: 'invoice'; uploadedBy: string; direction?: 'in' | 'out' }
   | { kind: 'agreement' }
 
 export type Action =
@@ -107,7 +107,7 @@ export function authorize(u: AuthUser, act: Action): Decision {
     case 'request.markPaid': {
       const r = act.r
       if (r.requesterId !== u.id && !readsOthersRequest(u, r)) return NOT_FOUND
-      return allow(isApprover(u) && (r.type === 'expense' || r.type === 'advance') && r.status === 'approved')
+      return allow((isApprover(u) || r.requesterId === u.id) && (r.type === 'expense' || r.type === 'advance') && r.status === 'approved')
     }
     case 'advance.close':
       if (act.r.requesterId !== u.id) return NOT_FOUND
@@ -130,7 +130,10 @@ export function authorize(u: AuthUser, act: Action): Decision {
         if (p.sensitive) return allow(isMgmt(u) && p.request.status !== 'draft', NOT_FOUND)
         return allow(readsOthersRequest(u, p.request), NOT_FOUND)
       }
-      if (p.kind === 'invoice') return authorize(u, { a: 'invoice.read', uploadedBy: p.uploadedBy })
+      if (p.kind === 'invoice') {
+        if (u.role === 'employee' && p.direction === 'out') return NOT_FOUND
+        return authorize(u, { a: 'invoice.read', uploadedBy: p.uploadedBy })
+      }
       return allow(isMgmt(u), NOT_FOUND)
     }
     case 'invoice.create':

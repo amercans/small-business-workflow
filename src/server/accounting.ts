@@ -1,3 +1,4 @@
+import { invoiceOptions } from './services/invoiceDirectory'
 import { booksStart, isBeforeBooks } from '#/lib/invoice'
 import type { Currency } from '#/lib/money'
 import { forLocale, type MessageKey } from '#/i18n'
@@ -205,11 +206,11 @@ const approverLabel = (i: InvoiceMailRow) => (i.auto_approved ? `${i.approver ??
 export async function approvedInvoiceMail(db: Db, invoiceId: string, approverName: string | null, dayISO: string): Promise<Stmt | null> {
   const i = await db
     .prepare(
-      `SELECT ${INVOICE_COLS}, i.direction, i.approval_status FROM invoices i JOIN users up ON up.id = i.uploaded_by LEFT JOIN users dec ON dec.id = i.decided_by
+      `SELECT ${INVOICE_COLS}, i.direction, i.approval_status, up.email, up.can_login FROM invoices i JOIN users up ON up.id = i.uploaded_by LEFT JOIN users dec ON dec.id = i.decided_by
        WHERE i.id = ? AND i.archived_at IS NULL`,
     )
     .bind(invoiceId)
-    .first<InvoiceMailRow & { direction: string; approval_status: string }>()
+    .first<InvoiceMailRow & { direction: string; approval_status: string; email: string; can_login: number }>()
   if (!i || i.direction !== 'in' || isBeforeBooks(i.invoice_date)) return null
   if (!approverName && i.approval_status !== 'approved') return null
   const l = L()
@@ -236,6 +237,7 @@ export async function approvedInvoiceMail(db: Db, invoiceId: string, approverNam
     entityType: 'invoice',
     entityId: i.id,
     dedupe: `acct:invoice:${i.id}`,
+    ccExtra: (await invoiceOptions(db)).ccUploader ? requesterCc(i) : null,
     subject: l.t('accounting.subject.invoice', { app: app(), firm: i.counterparty, no: i.invoice_no }),
     text: compose(opening, lines, ek.line),
     attachmentIds: ek.ids,

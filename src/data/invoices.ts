@@ -23,6 +23,7 @@ export interface Invoice {
   direction: 'in' | 'out'
   no: string
   firm: string
+  firmId?: string
   date: string
   net: number
   vatRate: number
@@ -129,3 +130,25 @@ export const unlinkInvoice = (input: { invoiceId: string; kind: LinkKind; id: st
 export const loadLinkTargets = createServerFn({ method: 'GET' })
   .middleware([authed])
   .handler(({ context }) => targetsSvc(context))
+
+export type { InvoiceFirm, InvoiceOptions } from '#/server/services/invoiceDirectory'
+
+export const loadInvoiceWorkspace = createServerFn({ method: 'GET' }).middleware([authed]).handler(async ({ context }) => {
+  const { invoiceWorkspace } = await import('#/server/services/invoiceDirectory')
+  return invoiceWorkspace(context)
+})
+const saveFirmFn = createServerFn({ method: 'POST' }).middleware([authed]).validator((d: unknown) => d).handler(async ({ data, context }) => {
+  const { saveInvoiceFirm } = await import('#/server/services/invoiceDirectory')
+  return saveInvoiceFirm(context, data)
+})
+export const saveInvoiceFirm = (input: unknown) => saveFirmFn({ data: input }).catch((e) => ({ ok: false as const, error: clientError(e) }))
+const mapFirmFn = createServerFn({ method: 'POST' }).middleware([authed]).validator((d: unknown) => d).handler(async ({ data, context }) => {
+  const { mapInvoiceFirm } = await import('#/server/services/invoiceDirectory')
+  return mapInvoiceFirm(context, data)
+})
+export const mapInvoiceFirm = (input: unknown) => mapFirmFn({ data: input }).catch((e) => ({ ok: false as const, error: clientError(e) }))
+const optionsFn = createServerFn({ method: 'POST' }).middleware([authed]).validator((d: unknown) => d).handler(async ({ data, context }) => {
+  const { saveInvoiceOptions } = await import('#/server/services/invoiceDirectory')
+  return saveInvoiceOptions(context, data)
+})
+export const saveInvoiceOptions = (input: unknown) => optionsFn({ data: input }).catch((e) => ({ ok: false as const, error: clientError(e) }))

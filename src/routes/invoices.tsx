@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react'
 import { createFileRoute, getRouteApi } from '@tanstack/react-router'
 import { DataList, type Column } from '#/components/DataList'
 import { Icon } from '#/components/Icon'
+import { InvoiceBatchUpload } from '#/components/InvoiceBatchUpload'
+import { InvoiceDirectory } from '#/components/InvoiceDirectory'
 import { InvoiceSheet } from '#/components/InvoiceSheet'
 import { Segmented } from '#/components/Segmented'
 import { ApprovalPill, BeforeBooksPill, TitleRow } from '#/components/InvoicePill'
-import { dateLabel, kindLabel, listInvoices, settleInvoice, type Invoice } from '#/data/invoices'
+import { dateLabel, kindLabel, loadInvoiceWorkspace, listInvoices, settleInvoice, type Invoice } from '#/data/invoices'
 import { guard } from '#/lib/guard'
 import { isOverdue } from '#/lib/invoice'
 import { formatMoney, isBaseCurrency } from '#/lib/money'
@@ -23,7 +25,7 @@ export const Route = createFileRoute('/invoices')({
     ...(typeof s.focus === 'string' ? { focus: s.focus } : {}),
   }),
   beforeLoad: guard('invoices'),
-  loader: () => listInvoices(),
+  loader: async () => { const [invoices, workspace] = await Promise.all([listInvoices(), loadInvoiceWorkspace()]); return { invoices, ...workspace } },
   component: Invoices,
 })
 
@@ -183,10 +185,12 @@ function Invoices() {
   const initial = Route.useLoaderData()
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
-  const [list, setList] = useState<Invoice[]>(initial)
+  const [list, setList] = useState<Invoice[]>(initial.invoices)
   const [tab, setTab] = useState<Tab>(search.tab ?? 'in')
   const [flash, setFlash] = useState('')
+  useEffect(() => setList(initial.invoices), [initial.invoices])
   const all = seesAllInvoices(user)
+  const expanded = !all && initial.options.allIncomingForUploaders
   const sheet = useSheetState(search.new === 1, (open, replace) => void navigate({ search: (p) => ({ ...p, new: open ? (1 as const) : undefined }), replace }))
 
   const [editing, setEditing] = useState<Invoice | null>(null)
@@ -197,7 +201,7 @@ function Invoices() {
   }
 
   const mine = list.filter((i) => i.uploadedBy === user.id && i.direction === 'in')
-  const shown = all ? list.filter((i) => i.direction === tab) : mine
+  const shown = all ? list.filter((i) => i.direction === tab) : expanded ? list.filter((i) => i.direction === 'in') : mine
 
   useEffect(() => {
     if (!search.focus) return
@@ -238,11 +242,14 @@ function Invoices() {
     <section className="pb-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-display-sm font-semibold sm:text-display">{all ? t('invoices.list.title') : t('invoices.list.mine')}</h1>
+          <h1 className="text-display-sm font-semibold sm:text-display">{all ? t('invoices.list.title') : expanded ? t('invoices.workspace.incoming') : t('invoices.list.mine')}</h1>
           {all && <p className="mt-2.5 text-label text-muted">{t('invoices.list.vatNote')}</p>}
         </div>
-        {(all || mine.length > 0) && upload}
+        {(all || shown.length > 0) && upload}
       </div>
+
+      <InvoiceBatchUpload inOnly={!all} firms={initial.firms} onAdded={onAdded} />
+      {all && <InvoiceDirectory firms={initial.firms} invoices={list} options={initial.options} today={session.todayISO} />}
 
       {all && (
         <Segmented
@@ -264,7 +271,7 @@ function Invoices() {
       )}
 
       <div className={all ? '' : 'mt-6'}>
-        {!all && mine.length === 0 ? (
+        {!all && shown.length === 0 ? (
           <div className="glass flex flex-col items-start gap-4 p-8">
             <p className="text-label font-medium text-muted">{t('invoices.list.noneYet')}</p>
             {upload}
@@ -275,6 +282,7 @@ function Invoices() {
       </div>
 
       <InvoiceSheet
+        firms={initial.firms}
         open={editOpen}
         onClose={() => setEditOpen(false)}
         edit={editing ?? undefined}
@@ -288,6 +296,7 @@ function Invoices() {
       />
 
       <InvoiceSheet
+        firms={initial.firms}
         open={sheet.open}
         onClose={sheet.closeSheet}
         onAdded={onAdded}

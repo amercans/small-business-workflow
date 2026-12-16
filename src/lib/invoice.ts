@@ -2,7 +2,7 @@ import { defaultVatRates } from './vat'
 import { formatDay } from './leave'
 import { baseCurrency, currencyLabel, formatMoney, isCurrency, round2, type Currency } from './money'
 import { runtimeConfig } from '#/config/runtime'
-import { intlLocale, t } from '#/i18n'
+import { t } from '#/i18n'
 import { formatDate, formatNumber } from '#/i18n/format'
 
 export const configuredVatRates = (): number[] => runtimeConfig().vatRates ?? defaultVatRates(runtimeConfig().holidayCountry)
@@ -40,7 +40,7 @@ export function receivablesOf(list: InvLike[], todayISO: string): Receivables {
   }
 }
 
-export const normalizeFirm = (s: string): string => s.trim().replace(/\s+/g, ' ').toLocaleLowerCase(intlLocale())
+export const normalizeFirm = (s: string): string => s.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('tr-TR')
 
 export const booksStart = (): string => runtimeConfig().booksStart
 
@@ -79,4 +79,10 @@ export function describeInvoiceChange(before: InvoiceSnap, after: InvoiceSnap): 
     }
   }
   return out.join('; ')
+}
+
+export function missingInvoiceMonths(firm: { id: string; expectedFrom: string; expectedTo: string }, invoices: { firmId?: string; date: string; direction: 'in' | 'out'; approval: string }[], year: number, today: string): string[] {
+  if (!firm.expectedFrom || !Number.isInteger(year) || year < 1900 || year > 9999) return []
+  const received = new Set(invoices.filter((i) => i.firmId === firm.id && i.direction === 'in' && i.approval !== 'rejected').map((i) => i.date.slice(0, 7)))
+  return Array.from({ length: 12 }, (_, index) => `${year}-${String(index + 1).padStart(2, '0')}`).filter((m) => m >= firm.expectedFrom && (!firm.expectedTo || m <= firm.expectedTo) && m <= today.slice(0, 7) && !received.has(m))
 }

@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Batch PDF review with local field suggestions, firm aliases, duplicate detection and monthly invoice tracking.
+- Optional shared incoming invoice access for uploaders and optional copies of accounting emails.
+- Job line items, recurring jobs, client defaults, month selection, cross-month search, sorting, inline prices and Excel and Word exports.
+- Payment receipt confirmation for requesters with approved expenses or advances.
+
+### Upgrade
+
+- Apply the two new D1 migrations before deploying this version. Both invoice sharing options default to off.
+
 ## [0.1.0] - 2026-11-24
 
 ### Added

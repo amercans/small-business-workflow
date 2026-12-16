@@ -118,7 +118,7 @@ export async function linkedInvoices(ctx: Ctx, kind: LinkKind, targetId?: string
         `SELECT l.target_id, i.id, i.invoice_no, i.counterparty, i.invoice_date, i.direction, i.currency, i.fx_rate_micro, i.net_minor, i.vat_minor, i.net_base_minor, i.vat_base_minor,
            (SELECT a.id FROM attachments a WHERE a.invoice_id = i.id AND a.archived_at IS NULL ORDER BY a.created_at LIMIT 1) AS file_id
          FROM invoice_links l JOIN invoices i ON i.id = l.invoice_id
-         WHERE l.target_kind = ? AND i.archived_at IS NULL ${targetId ? 'AND l.target_id = ?' : ''} ${all ? '' : 'AND i.uploaded_by = ?'}
+         WHERE l.target_kind = ? AND i.archived_at IS NULL ${targetId ? 'AND l.target_id = ?' : ''} ${all ? '' : "AND i.direction = 'in' AND i.uploaded_by = ?"}
          ORDER BY i.invoice_date DESC, i.created_at DESC`,
       )
       .bind(...[kind, ...(targetId ? [targetId] : []), ...(all ? [] : [user.id])])

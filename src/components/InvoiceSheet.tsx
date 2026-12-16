@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import { useBlocker } from '@tanstack/react-router'
+import { extractInvoiceText, suggestInvoiceFields, type InvoiceSuggestions } from '#/lib/invoicePdf'
+import { normalizeFirm } from '#/lib/invoice'
+import type { InvoiceFirm } from '#/data/invoices'
 import { Field, fieldA11y } from './Field'
 import { FileField } from './FileField'
 import { Icon } from './Icon'
@@ -33,7 +37,15 @@ export function InvoiceSheet({
   preset,
   edit,
   onUpdated,
+  initialFile,
+  batchLabel,
+  onSkip,
+  firms = [],
 }: {
+  onSkip?: () => void
+  initialFile?: File
+  batchLabel?: string
+  firms?: InvoiceFirm[]
   open: boolean
   onClose: () => void
   onAdded: (i: Invoice, assets: number) => void
@@ -44,20 +56,37 @@ export function InvoiceSheet({
   canLink?: boolean
   preset?: LinkTarget
 }) {
+  const [dirty, setDirty] = useState(!!initialFile)
+  const busyRef = useRef(false)
+  const closingRef = useRef(false)
+  useEffect(() => { if (open) { setDirty(!!initialFile); closingRef.current = false } }, [open, initialFile])
+  const guardedClose = () => {
+    if (busyRef.current) return
+    if ((dirty || initialFile) && !window.confirm(t('invoices.workflow.exit'))) return
+    closingRef.current = true
+    setDirty(false)
+    onClose()
+  }
+  useBlocker({
+    shouldBlockFn: ({ current, next }) => open && !closingRef.current && (dirty || !!initialFile) && (current.pathname !== next.pathname || JSON.stringify(current.search) !== JSON.stringify(next.search)) && (busyRef.current || !window.confirm(t('invoices.workflow.exit'))),
+    enableBeforeUnload: open && (dirty || !!initialFile),
+  })
   return (
-    <RequestSheet open={open} onClose={onClose} returnFocusKey={returnKey}>
-      <InvoiceForm key={edit?.id ?? 'new'} onClose={onClose} onAdded={onAdded} inOnly={inOnly} canLink={canLink} preset={preset} edit={edit} onUpdated={onUpdated} />
+    <RequestSheet open={open} onClose={guardedClose} returnFocusKey={returnKey}>
+      <div className="contents" onChangeCapture={() => setDirty(true)} onClickCapture={() => setDirty(true)}>
+        <InvoiceForm key={edit?.id ?? initialFile?.name ?? 'new'} onClose={() => { closingRef.current = true; setDirty(false); if (!initialFile) onClose() }} onCancel={guardedClose} onBusy={(v) => { busyRef.current = v }} onAdded={onAdded} inOnly={inOnly} canLink={canLink} preset={preset} edit={edit} onUpdated={onUpdated} initialFile={initialFile} batchLabel={batchLabel} firms={firms} onSkip={onSkip} />
+      </div>
     </RequestSheet>
   )
 }
 
-function InvoiceForm({ onClose, onAdded, inOnly, canLink, preset, edit, onUpdated }: { onClose: () => void; onAdded: (i: Invoice, assets: number) => void; inOnly: boolean; canLink: boolean; preset?: LinkTarget; edit?: Invoice; onUpdated?: (i: Invoice) => void }) {
+function InvoiceForm({ onClose, onCancel, onBusy, onAdded, inOnly, canLink, preset, edit, onUpdated, initialFile, batchLabel, firms, onSkip }: { onSkip?: () => void; initialFile?: File; batchLabel?: string; firms: InvoiceFirm[]; onCancel: () => void; onBusy: (busy: boolean) => void; onClose: () => void; onAdded: (i: Invoice, assets: number) => void; inOnly: boolean; canLink: boolean; preset?: LinkTarget; edit?: Invoice; onUpdated?: (i: Invoice) => void }) {
   const session = useSession()
   const TODAY = session.todayISO
   const selfApproves = session.user.role === 'approver'
   const keys = useRef(1)
   const [direction, setDirection] = useState<'in' | 'out'>(edit?.direction ?? 'in')
-  const [file, setFile] = useState<File | null>(null)
+  const [file, setFile] = useState<File | null>(initialFile ?? null)
   const [firm, setFirm] = useState(edit?.firm ?? '')
   const [no, setNo] = useState(edit?.no ?? '')
   const [date, setDate] = useState(edit?.date ?? TODAY)
@@ -109,6 +138,32 @@ function InvoiceForm({ onClose, onAdded, inOnly, canLink, preset, edit, onUpdate
     }),
   })
 
+  useEffect(() => { onBusy(busy) }, [busy, onBusy])
+  const [preview, setPreview] = useState('')
+  const [suggestions, setSuggestions] = useState<InvoiceSuggestions | null>(null)
+  const [extracting, setExtracting] = useState(false)
+  const [checked, setChecked] = useState(false)
+  useEffect(() => {
+    setChecked(false)
+    setSuggestions(null)
+    if (!file || !/\.pdf$/i.test(file.name)) { setPreview(''); return }
+    const url = URL.createObjectURL(new Blob([file], { type: 'application/pdf' }))
+    setPreview(url)
+    let live = true
+    setExtracting(true)
+    extractInvoiceText(file).then((text) => { if (live) setSuggestions(suggestInvoiceFields(text)) }).catch(() => { if (live) setSuggestions({}) }).finally(() => { if (live) setExtracting(false) })
+    return () => { live = false; URL.revokeObjectURL(url) }
+  }, [file])
+  const applySuggestions = () => {
+    if (!suggestions) return
+    if (suggestions.firm) setFirm(suggestions.firm)
+    if (suggestions.no) setNo(suggestions.no)
+    if (suggestions.date) setDate(suggestions.date)
+    if (suggestions.net) setNet(formatAmount(suggestions.net))
+    if (suggestions.vatRate !== undefined && vatList.includes(suggestions.vatRate)) setVatRate(suggestions.vatRate)
+    if (suggestions.currency) setCurrency(suggestions.currency)
+  }
+  const matchedFirm = firms.find((f) => [f.name, ...f.aliases].some((name) => normalizeFirm(name) === normalizeFirm(firm)))
   const netV = parseMoney(net) ?? 0
   const vat = vatAmount(netV, vatRate)
   const total = grossTotal(netV, vatRate)
@@ -120,8 +175,9 @@ function InvoiceForm({ onClose, onAdded, inOnly, canLink, preset, edit, onUpdate
       title={edit ? t('invoices.sheet.editTitle') : t('invoices.sheet.newTitle')}
       subtitle={edit ? (direction === 'in' ? t('invoices.sheet.subIn') : t('invoices.sheet.subOut')) : inOnly ? t('invoices.sheet.subIn') : t('invoices.sheet.subAny')}
       submitLabel={busy && foreign && !fxRate.trim() ? t('invoices.sheet.fetchingRate') : edit ? t('invoices.sheet.save') : t('invoices.sheet.submit')}
-      onSubmit={run}
-      onCancel={onClose}
+      onSubmit={() => { if (!initialFile || checked) void run() }}
+      disabled={!!initialFile && !checked}
+      onCancel={onCancel}
       busy={busy}
       summary={
         <SummaryCard
@@ -156,6 +212,8 @@ function InvoiceForm({ onClose, onAdded, inOnly, canLink, preset, edit, onUpdate
         />
       }
     >
+      {batchLabel && <p role="status" className="mt-4 text-label font-semibold">{batchLabel}</p>}
+      {onSkip && <button type="button" disabled={busy} className="btn btn-tint mt-2" onClick={() => { if (window.confirm(t('invoices.workflow.skipConfirm'))) onSkip() }}>{t('invoices.workflow.skip')}</button>}
       {!inOnly && !edit && (
         <div className="mt-5">
           <span className="mb-2.5 block text-micro font-semibold text-muted">{t('invoices.sheet.type')}</span>
@@ -175,15 +233,25 @@ function InvoiceForm({ onClose, onAdded, inOnly, canLink, preset, edit, onUpdate
         </div>
       )}
 
-      {!edit && (
+      {!edit && !initialFile && (
         <Field id="inv-file" label={t('invoices.sheet.file')} className="mt-5.5">
           <FileField id="inv-file" capture file={file} invalid={!!errors.fileName} error={errors.fileName} onChange={(f) => { setFile(f); clear('fileName') }} />
         </Field>
       )}
 
+      {preview && <section className="mt-5.5">
+        <a className="text-link underline" href={preview} target="_blank" rel="noopener noreferrer">{t('invoices.workflow.preview')}</a>
+        <iframe title={t('invoices.workflow.preview')} src={preview} className="mt-2 h-80 w-full rounded-lg border border-hairline" />
+        <p className="mt-2 text-micro text-muted">{extracting ? t('invoices.workflow.extracting') : t('invoices.workflow.localHint')}</p>
+        {suggestions && Object.values(suggestions).some((v) => v !== undefined) && <button type="button" className="btn btn-tint mt-2" onClick={applySuggestions}>{t('invoices.workflow.apply')}</button>}
+        {suggestions && !Object.values(suggestions).some((v) => v !== undefined) && <p className="text-micro text-muted">{t('invoices.workflow.noText')}</p>}
+      </section>}
       <Field id="inv-firm" label={t('invoices.sheet.firm')} error={errors.firm} className="mt-5.5">
-        <input {...fieldA11y('inv-firm', errors.firm)} type="text" maxLength={200} value={firm} onChange={(e) => { setFirm(e.target.value); clear('firm') }} className="input" />
+        <input {...fieldA11y('inv-firm', errors.firm)} type="text" list="invoice-firms" maxLength={200} value={firm} onChange={(e) => { setFirm(e.target.value); clear('firm') }} className="input" />
       </Field>
+
+      <datalist id="invoice-firms">{firms.map((f) => <option key={f.id} value={f.name} />)}</datalist>
+      {firm.trim() && <p className="mt-2 text-micro text-muted">{matchedFirm ? t('invoices.workflow.matched', { firm: matchedFirm.name }) : t('invoices.workflow.unmatched')}</p>}
 
       <div className="mt-5.5 grid gap-3.5 sm:grid-cols-2">
         <Field id="inv-no" label={t('invoices.sheet.no')} error={errors.no}>
@@ -315,6 +383,7 @@ function InvoiceForm({ onClose, onAdded, inOnly, canLink, preset, edit, onUpdate
           <p className="mt-2.5 text-micro text-faint">{t('invoices.sheet.linkedHint')}</p>
         </section>
       )}
+      {initialFile && <label className="mt-5 flex items-center gap-2 text-link"><input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />{t('invoices.workflow.checked')}</label>}
       {edit && <InvoiceHistoryPanel id={edit.id} />}
     </SheetLayout>
   )

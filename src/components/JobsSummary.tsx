@@ -71,6 +71,13 @@ export function JobsSummaryView({ data, onPickClient }: { data: JobsSummary; onP
         />
         <p className="mt-3 px-1 text-micro text-faint">{t('jobs.summary.footnote')}</p>
       </Panel>
+      <div className="mt-6"><Panel title={t('jobsWorkflow.months')} note="">
+        <DataList label={t('jobsWorkflow.months')} rows={data.months} columns={[
+          { key: 'month', header: t('jobsWorkflow.month'), primary: true, sortValue: row => row.month, cell: row => <b className="num">{row.month}</b> },
+          { key: 'jobs', header: t('jobs.stats.jobs'), right: true, cell: row => row.jobs },
+          { key: 'amount', header: t('jobs.stats.total'), right: true, cell: row => <Amount {...row} /> },
+        ]} template="minmax(0,1fr) 5rem minmax(0,1fr)" rowKey={row => row.month} empty={t('jobs.summary.empty')} />
+      </Panel></div>
     </div>
   )
 }

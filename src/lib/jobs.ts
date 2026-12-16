@@ -32,6 +32,12 @@ export const FULL_SHARE_BP = 10_000
 
 const optDay = (msg: () => string) => z.string().refine((v) => !v || isValidISO(v), { error: msg }).optional()
 
+export const jobLineSchema = z.object({
+  id: z.string().length(26).optional(),
+  title: reqText(lt('schemas.job.titleRequired'), 200),
+  unit: optText(120),
+})
+
 export const jobSchema = z
   .object({
     id: z.string().length(26).optional(),
@@ -43,6 +49,8 @@ export const jobSchema = z
     start: optDay(lt('schemas.job.startInvalid')),
     end: optDay(lt('schemas.job.endInvalid')),
     note: optText(2000),
+    repeatMonthly: z.boolean().optional(),
+    items: z.array(jobLineSchema).max(50).optional(),
   })
   .superRefine((v, ctx) => {
     if (v.id && !v.version) ctx.addIssue({ code: 'custom', path: ['version'], message: t('schemas.common.invalidRecord') })
@@ -50,9 +58,14 @@ export const jobSchema = z
   })
 export type JobInput = z.input<typeof jobSchema>
 
+export const jobItemSchema = jobLineSchema.extend({
+  amount: z.number().min(0).max(10_000_000_000).nullable(),
+})
+
 export const jobMoneySchema = z.object({
   amount: z.number().min(0, { error: lt('schemas.common.amountNegative') }).max(10_000_000_000, { error: lt('schemas.common.amountTooLarge') }).nullable(),
   notBillable: z.boolean().default(false),
+  items: z.array(jobItemSchema).max(50).optional(),
 })
 export type JobMoneyInput = z.input<typeof jobMoneySchema>
 
@@ -76,3 +89,5 @@ export function splitMinor(amountMinor: number, weights: (number | null)[]): num
   for (let k = 0; left > 0 && k < order.length; k++, left--) base[order[k].i]++
   return base
 }
+
+export const foldJobText = (value: string): string => value.toLocaleLowerCase('tr').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i')

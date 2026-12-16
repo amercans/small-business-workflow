@@ -3,6 +3,7 @@ import { t } from '#/i18n'
 import { authorize, type AuthUser } from './auth/authorize'
 import { attachmentForRead } from './db/attachments'
 import { audit } from './db/d1'
+import { canReadInvoice } from './services/invoiceDirectory'
 import { downloadName } from './files'
 
 const notFound = () => new Response(t('server.notFound'), { status: 404, headers: { 'Cache-Control': 'no-store', 'Content-Type': 'text/plain; charset=utf-8' } })
@@ -12,7 +13,9 @@ export async function handleFileRequest(request: Request, url: URL, user: AuthUs
   const id = url.pathname.slice('/files/'.length)
   if (!/^[0-9A-HJKMNP-TV-Z]{26}$/.test(id)) return notFound()
   const att = await attachmentForRead(env.DB, id)
-  if (!att || !authorize(user, { a: 'attachment.read', p: att.parent }).ok) return notFound()
+  if (!att) return notFound()
+  const allowed = att.parent.kind === 'invoice' ? await canReadInvoice(env.DB, user, att.parent) : authorize(user, { a: 'attachment.read', p: att.parent }).ok
+  if (!allowed) return notFound()
 
   const obj = await env.FILES.get(att.r2Key)
   if (!obj) return notFound()

@@ -7,7 +7,7 @@ import { LinkedInvoices } from './LinkedInvoices'
 import { MoneyInput } from './MoneyInput'
 import { RequestSheet, SheetAside, SheetLayout } from './RequestSheet'
 import { Select } from './Select'
-import { archiveJob, saveJob, type Job, type JobsPage, type PricedJob } from '#/data/jobs'
+import { archiveJob, saveClientPreference, saveJob, type Job, type JobsPage, type PricedJob } from '#/data/jobs'
 import { jobMoneySchema, jobSchema, jobTypeLabel, type JobKind, type JobType } from '#/lib/jobs'
 import { formatDay } from '#/lib/leave'
 import { formatAmount, parseMoney } from '#/lib/money'
@@ -29,6 +29,10 @@ export function JobSheet({ target, page, onClose, onDone, onInvoicesChanged, ret
   const [discarding, setDiscarding] = useState(false)
   const dirty = useRef(false)
   const job = target?.job ?? null
+  const archiveVersion = useRef<{ id: string; version: number } | null>(null)
+  useEffect(() => {
+    archiveVersion.current = job ? { id: job.id, version: job.version } : null
+  }, [target === null, job?.id])
 
   const setDirty = useCallback((d: boolean) => {
     dirty.current = d
@@ -42,7 +46,7 @@ export function JobSheet({ target, page, onClose, onDone, onInvoicesChanged, ret
   async function doArchive() {
     if (!job || archiving) return
     setArchiving(true)
-    const r: { ok: true } | FailResult = await archiveJob({ id: job.id, version: job.version })
+    const r: { ok: true } | FailResult = await archiveJob({ id: job.id, version: archiveVersion.current?.version ?? job.version })
     setArchiving(false)
     if (!r.ok) {
       setArchiveError(r.error)
@@ -186,6 +190,7 @@ function JobReadOnly({ job, types, onClose, onChanged }: { job: Job; types: JobT
         </div>
         {row(t('jobs.sheet.note'), job.note)}
       </dl>
+      {!!job.items?.length && <section className="mt-5"><h3 className="text-label font-semibold">{t('jobsWorkflow.items')}</h3><ul className="mt-2">{job.items.map(i => <li key={i.id} className="py-1 text-link">{i.title}{i.unit ? ` · ${i.unit}` : ''}</li>)}</ul></section>}
       {job.invoices && <LinkedInvoices className="mt-7.5 border-t border-hairline pt-5" kind="job" targetId={job.id} targetLabel={job.title} invoices={job.invoices} onChanged={onChanged} />}
       <History job={job} />
     </SheetLayout>
@@ -217,6 +222,7 @@ function JobForm({
 }) {
   const money = page.money
   const priced = money && job ? (job as PricedJob) : null
+  const [editVersion] = useState(job?.version)
   const [client, setClient] = useState(job?.client ?? '')
   const [unit, setUnit] = useState(job?.unit ?? '')
   const [title, setTitle] = useState(job?.title ?? '')
@@ -226,9 +232,15 @@ function JobForm({
   const [note, setNote] = useState(job?.note ?? '')
   const [amount, setAmount] = useState(priced?.amount == null ? '' : formatAmount(priced.amount))
   const [notBillable, setNotBillable] = useState(priced?.notBillable ?? false)
+  const [repeatMonthly, setRepeatMonthly] = useState(job?.repeatMonthly ?? false)
+  const [items, setItems] = useState(() => (job?.items ?? []).map(i => ({ id: i.id as string | undefined, title: i.title, unit: i.unit ?? '', amount: i.amount == null ? '' : formatAmount(i.amount) })))
+  const [defaultNotBillable, setDefaultNotBillable] = useState(page.clientPreferences?.find(p => p.client === job?.client)?.notBillable ?? false)
+  const [preferenceBusy, setPreferenceBusy] = useState(false)
+  const [preferenceMessage, setPreferenceMessage] = useState('')
+  const [preferenceVersion, setPreferenceVersion] = useState<number | null>(null)
   const amountRef = useRef<HTMLDivElement>(null)
 
-  const snap = JSON.stringify([client, unit, title, kind, start, end, note, amount, notBillable])
+  const snap = JSON.stringify([client, unit, title, kind, start, end, note, amount, notBillable, items, repeatMonthly])
   const [initialSnap] = useState(snap)
   const isDirty = snap !== initialSnap
   useEffect(() => {
@@ -250,8 +262,8 @@ function JobForm({
     onClose,
     onSubmitted: () => onDone(job ? t('jobs.sheet.saved', { title: title.trim() }) : t('jobs.sheet.created', { title: title.trim() })),
     build: () => ({
-      job: { id: job?.id, version: job?.version, client, title, unit: unit || undefined, kind: kind || undefined, start: start || undefined, end: end || undefined, note: note || undefined },
-      ...(money ? { money: { amount: notBillable ? null : amountN, notBillable } } : {}),
+      job: { id: job?.id, version: editVersion, client, title, unit: unit || undefined, kind: kind || undefined, start: start || undefined, end: end || undefined, note: note || undefined, repeatMonthly, items: items.map(i => ({ id: i.id, title: i.title, unit: i.unit || undefined })) },
+      ...(money ? { money: { amount: notBillable || items.length ? null : amountN, notBillable, items: items.map(i => ({ id: i.id, title: i.title, unit: i.unit || undefined, amount: notBillable ? null : parseMoney(i.amount) })) } } : {}),
     }),
   })
   const err = (k: string) => pick(errors, k)
@@ -267,7 +279,8 @@ function JobForm({
       summary={
         money ? (
           <MoneyPanel
-            amount={amount}
+            amount={items.length ? (items.some(i => parseMoney(i.amount) == null) ? '' : formatAmount(items.reduce((sum, i) => sum + (parseMoney(i.amount) ?? 0), 0))) : amount}
+            derived={items.length > 0}
             onAmount={(v) => {
               setAmount(v)
               clear('job.amount')
@@ -306,7 +319,7 @@ function JobForm({
     >
       <div className="mt-5 grid gap-3.5 sm:grid-cols-2">
         <Field id="job-client" label={t('jobs.sheet.client')} error={err('client')}>
-          <input {...fieldA11y('job-client', err('client'))} type="text" list="job-clients" autoComplete="off" maxLength={120} value={client} onChange={(e) => { setClient(e.target.value); clear('job.client'); clear('client') }} className="input" />
+          <input {...fieldA11y('job-client', err('client'))} type="text" list="job-clients" autoComplete="off" maxLength={120} value={client} onChange={(e) => { setClient(e.target.value); setPreferenceVersion(null); setPreferenceMessage(''); const pref = page.clientPreferences?.find(p => p.client === e.target.value.trim().replace(/\s+/g, ' ')); setDefaultNotBillable(pref?.notBillable ?? false); if (!job && money) setNotBillable(pref?.notBillable ?? false); clear('job.client'); clear('client') }} className="input" />
           <datalist id="job-clients">
             {page.clients.map((c) => (
               <option key={c} value={c} />
@@ -314,7 +327,8 @@ function JobForm({
           </datalist>
         </Field>
         <Field id="job-unit" label={t('jobs.sheet.unit')} optional error={err('unit')}>
-          <input {...fieldA11y('job-unit', err('unit'))} type="text" maxLength={120} value={unit} onChange={(e) => { setUnit(e.target.value); clear('job.unit'); clear('unit') }} className="input" />
+          <input {...fieldA11y('job-unit', err('unit'))} type="text" list="job-units" maxLength={120} value={unit} onChange={(e) => { setUnit(e.target.value); clear('job.unit'); clear('unit') }} className="input" />
+          <datalist id="job-units">{[...new Set(page.units.filter(i => !client.trim() || i.client === client.trim().replace(/\s+/g, ' ')).map(i => i.unit))].map(unit => <option key={unit} value={unit} />)}</datalist>
         </Field>
       </div>
 
@@ -345,6 +359,33 @@ function JobForm({
         </Field>
       </div>
 
+      {!job?.recurrenceSourceId && <label className="mt-5.5 flex items-start gap-2 text-link"><input type="checkbox" checked={repeatMonthly} onChange={e => setRepeatMonthly(e.target.checked)} /><span>{t('jobsWorkflow.repeat')}<small className="mt-1 block text-faint">{t('jobsWorkflow.repeatHint')}</small></span></label>}
+      {<section className="mt-5.5 border-t border-hairline pt-4">
+        <h3 className="text-label font-semibold">{t('jobsWorkflow.items')}</h3>
+        {money && <p className="mt-1 text-small text-faint">{t('jobsWorkflow.itemTotal')}</p>}
+        {items.map((item, index) => <div key={item.id ?? `new-${index}`} className="mt-3 grid gap-2 rounded-xl border border-hairline p-3">
+          <Field id={`job-item-${index}-title`} label={t('jobs.sheet.title')} error={errors[`money.items.${index}.title`] ?? errors[`job.items.${index}.title`]}><input id={`job-item-${index}-title`} className="input" maxLength={200} value={item.title} onChange={e => setItems(previous => previous.map((i, n) => n === index ? { ...i, title: e.target.value } : i))} /></Field>
+          <Field id={`job-item-${index}-unit`} label={t('jobs.sheet.unit')} optional><input id={`job-item-${index}-unit`} className="input" list="job-units" maxLength={120} value={item.unit} onChange={e => setItems(previous => previous.map((i, n) => n === index ? { ...i, unit: e.target.value } : i))} /></Field>
+          {money && !notBillable && <Field id={`job-item-${index}-amount`} label={t('jobs.sheet.amount')} error={errors[`money.items.${index}.amount`]} optional><MoneyInput id={`job-item-${index}-amount`} value={item.amount} onChange={amount => setItems(previous => previous.map((i, n) => n === index ? { ...i, amount } : i))} /></Field>}
+          <button type="button" className="text-link text-status-rejected" onClick={() => setItems(previous => previous.filter((_, n) => n !== index))}>{t('jobsWorkflow.removeItem')}</button>
+        </div>)}
+        <button type="button" className="btn btn-sec mt-3" disabled={items.length >= 50} onClick={() => setItems(previous => [...previous, { id: undefined, title: '', unit: '', amount: '' }])}>{t('jobsWorkflow.addItem')}</button>
+      </section>}
+      {money && <section className="mt-5.5 border-t border-hairline pt-4">
+        <label className="flex items-center gap-2 text-link"><input type="checkbox" checked={defaultNotBillable} onChange={e => setDefaultNotBillable(e.target.checked)} />{t('jobsWorkflow.clientDefault')}</label>
+        <p className="mt-1 text-small text-faint">{t('jobsWorkflow.clientDefaultHint')}</p>
+        <button type="button" className="btn btn-sec mt-3" disabled={preferenceBusy || !client.trim()} onClick={async () => {
+          if (preferenceBusy) return
+          setPreferenceBusy(true); setPreferenceMessage('')
+          const version = preferenceVersion ?? page.clientPreferences?.find(p => p.client === client.trim().replace(/\s+/g, ' '))?.version ?? 0
+          const result = await saveClientPreference({ client, notBillable: defaultNotBillable, version })
+          setPreferenceBusy(false)
+          if (!result.ok) setPreferenceMessage(result.error)
+          else { setPreferenceVersion(version + 1); setPreferenceMessage(t('jobsWorkflow.preferenceSaved')); onChanged() }
+        }}>{t('jobsWorkflow.savePreference')}</button>
+        {preferenceMessage && <p role="status" className="mt-2 text-small">{preferenceMessage}</p>}
+      </section>}
+
       <Field id="job-note" label={t('jobs.sheet.note')} optional error={err('note')} className="mt-5.5">
         <textarea {...fieldA11y('job-note', err('note'))} rows={3} maxLength={2000} value={note} onChange={(e) => { setNote(e.target.value); clear('job.note'); clear('note') }} className="input min-h-20 resize-none" />
       </Field>
@@ -356,6 +397,7 @@ function JobForm({
 }
 
 function MoneyPanel({
+  derived,
   amount,
   onAmount,
   amountError,
@@ -363,6 +405,7 @@ function MoneyPanel({
   notBillable,
   onNotBillable,
 }: {
+  derived?: boolean
   amount: string
   onAmount: (v: string) => void
   amountError?: string
@@ -379,6 +422,8 @@ function MoneyPanel({
             <span className="mb-1.5 block text-micro font-semibold text-muted">{t('jobs.sheet.amount')}</span>
             <p className="text-link text-faint">{t('jobs.sheet.noAmountWhenNotBillable')}</p>
           </div>
+        ) : derived ? (
+          <div><span className="text-micro font-semibold text-muted">{t('jobs.sheet.amount')}</span><p className="num mt-2 text-label">{amount || '—'}</p><small className="text-faint">{t('jobsWorkflow.itemTotal')}</small></div>
         ) : (
           <Field id="job-amount" label={t('jobs.sheet.amount')} optional error={amountError} hint={t('jobs.sheet.amountHint')}>
             <MoneyInput {...fieldA11y('job-amount', amountError, 'x')} value={amount} onChange={onAmount} />

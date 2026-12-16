@@ -20,6 +20,8 @@ import { passwordIterations } from './server/auth/password'
 import type { AuthMode } from './server/auth/pages'
 import { deliverAccounting, monthEndInvoiceMails } from './server/accounting'
 import { dailyMails, deliver, enqueue } from './server/notify'
+import { materializeRecurringJobs } from './server/services/jobRecurrence'
+import { nextMonth } from './server/services/jobs'
 import { todayISO } from './server/time'
 
 const localeStore = new AsyncLocalStorage<Locale>()
@@ -47,7 +49,7 @@ const csp = (nonce: string) =>
     "img-src 'self' data: blob:",
     "font-src 'self'",
     "connect-src 'self'",
-    "frame-src 'self'",
+    "frame-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",
@@ -230,6 +232,11 @@ async function scheduled(event: { cron: string }) {
     await step('dailyMails', async () => {
       const list = await dailyMails(env.DB, todayISO())
       if (list.length) await env.DB.batch(enqueue(env.DB, list))
+    })
+    await step('recurringJobs', async () => {
+      const today = todayISO()
+      await materializeRecurringJobs(env.DB, today, today.slice(0, 7))
+      await materializeRecurringJobs(env.DB, today, nextMonth(today.slice(0, 7)))
     })
     await step('purgeSessions', () => purgeExpiredSessions(env.DB).then(() => undefined))
     await step('refreshFx', () => refreshFx(env.DB).then(() => undefined))

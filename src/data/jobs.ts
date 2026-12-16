@@ -4,10 +4,13 @@ import type { JobKind, JobMoneyInput, JobInput, JobStatus, JobType } from '#/lib
 import type { LinkedInvoice } from '#/data/invoices'
 import type { FailResult } from '#/lib/useSubmit'
 import { authed } from '#/server/fn'
-import { archiveJob as archiveSvc, jobsSummary, listJobs, saveJob as saveSvc } from '#/server/services/jobs'
+import { archiveJob as archiveSvc, jobsSummary, listJobs, saveJob as saveSvc, saveJobAmount as amountSvc, saveClientPreference as preferenceSvc } from '#/server/services/jobs'
 
 export interface Job {
   id: string
+  repeatMonthly?: boolean
+  recurrenceSourceId?: string | null
+  items?: { id: string; title: string; unit: string | null; amount?: number | null }[]
   client: string
   title: string
   unit: string | null
@@ -33,13 +36,17 @@ interface PageBase {
   clients: string[]
   canWrite: boolean
   types: JobType[]
+  units: { client: string; unit: string }[]
+  clientPreferences?: { client: string; notBillable: boolean; version: number }[]
 }
 
 export type JobsPage = (PageBase & { money: false; jobs: Job[] }) | (PageBase & { money: true; jobs: PricedJob[] })
 
+export interface JobQuery { from?: string; to?: string; q?: string; allMonths?: boolean; sort?: 'dateAsc' | 'dateDesc' | 'amountAsc' | 'amountDesc'; client?: string; kind?: string; noAmount?: boolean }
+
 export const loadJobs = createServerFn({ method: 'GET' })
   .middleware([authed])
-  .validator((d: { from?: string; to?: string } | undefined) => d ?? {})
+  .validator((d: JobQuery | undefined) => d ?? {})
   .handler(({ data, context }) => listJobs(context, data))
 
 const saveFn = createServerFn({ method: 'POST' })
@@ -65,12 +72,29 @@ export interface JobsSummary {
   missing: number
   notBillable: number
   undated: number
+  months: { month: string; jobs: number; amount: number; missing: number; notBillable: number }[]
   firms: { client: string; jobs: number; amount: number; missing: number; notBillable: number }[]
 }
 
 const summaryFn = createServerFn({ method: 'GET' })
   .middleware([authed])
-  .validator((d: { from?: string; to?: string } | undefined) => d ?? {})
+  .validator((d: JobQuery | undefined) => d ?? {})
   .handler(({ data, context }) => jobsSummary(context, data))
 
-export const loadJobsSummary = (input: { from?: string; to?: string }): Promise<JobsSummary> => summaryFn({ data: input })
+export const loadJobsSummary = (input: JobQuery): Promise<JobsSummary> => summaryFn({ data: input })
+
+const amountFn = createServerFn({ method: 'POST' })
+  .middleware([authed])
+  .validator((d: Record<string, unknown>) => d)
+  .handler(({ data, context }) => amountSvc(context, data))
+
+export const saveJobAmount = (input: { id: string; version: number; amount: number | null }): Promise<{ ok: true } | FailResult> =>
+  amountFn({ data: input }).catch((e) => ({ ok: false as const, error: clientError(e) }))
+
+const preferenceFn = createServerFn({ method: 'POST' })
+  .middleware([authed])
+  .validator((d: { client: string; notBillable: boolean; version: number }) => d)
+  .handler(({ data, context }) => preferenceSvc(context, data))
+
+export const saveClientPreference = (input: { client: string; notBillable: boolean; version: number }): Promise<{ ok: true } | FailResult> =>
+  preferenceFn({ data: input }).catch((e) => ({ ok: false as const, error: clientError(e) }))

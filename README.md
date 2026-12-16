@@ -7,17 +7,33 @@ The interface ships in English and Turkish, and new languages are added with a s
 ## Features
 
 - **Requests**: annual, excuse, sick and unpaid leave (full day, half day or hours), expense claims with receipts, cash advances and their settlement, purchase requests and business travel.
-- **Approval flow**: configurable approval rules per request type and role, automatic approval for chosen roles, one-click approve/reject links in email (single use, 7 days), and an audit log for every decision.
+- **Approval flow**: configurable approval rules per request type and role, automatic approval for chosen roles, one-click approve/reject links in email (single use, 7 days), and an audit log for every decision. Requesters can confirm receipt of payment for their own approved expenses and advances.
 - **Leave calendar**: a team calendar that shows who is away without revealing the type of leave, plus public holidays for the configured country.
 - **Leave statements**: yearly leave balances that employees review and confirm in the panel.
 - **Inventory**: physical equipment and software seats, assignment to people, handover confirmation and returns.
 - **Invoices**: incoming and outgoing invoices with configurable VAT rates, TRY/USD/EUR amounts, attachments, approval of incoming invoices and links to equipment, software and jobs.
 - **Currencies**: a base currency (TRY, USD or EUR); expenses and invoices can be entered in any of the three and reports are converted to the base currency with daily rates from the Central Bank of the Republic of Türkiye (TRY base) or the European Central Bank (USD or EUR base), with manual rates as a fallback.
 - **Agreements**: contracts with renewal reminders.
-- **Jobs**: a simple record of client work with admin-defined job types, people and revenue shares (amounts visible to management only).
+- **Jobs**: track client work by month, search across months and sort by date or amount. Management can enter prices inline, set non-billable defaults per client and export filtered records to Excel or Word. When a job has line items, their sum replaces the parent amount. A missing line amount leaves the total incomplete.
 - **Reports and overview**: monthly income, costs and margin, leave and expense reports, Excel exports.
 - **Accounting email (optional)**: approved requests and invoices can be forwarded to an external accountant, with a monthly invoice bundle.
 - **Accounts**: password, email magic-link or both; a fail-closed first-administrator setup; email verification; admin approval or invite links for everyone else; password reset by email or by an admin-generated link.
+
+## Reviewing invoices
+
+Drop up to 20 PDFs (10 MB each, 50 MB combined) into Invoices. Review each document and confirm the fields before saving. The browser can suggest values from embedded text without sending the document to an extraction service. Scans and some font encodings require manual entry. Skipping a file leaves it unsaved.
+
+Management can group names for the same firm, match existing invoices and set an expected monthly billing period to see missing months. Duplicate checks use the invoice direction, number and firm, including known aliases.
+
+By default, employees with upload permission see only their own incoming invoices. Management can give all uploaders access to every incoming invoice and its attachments. A separate option copies the uploader on accounting emails for approved incoming invoices. Both options start off.
+
+## Recurring jobs
+
+Enable monthly repetition on the original job. The first occurrence falls after both the original month and the current month. The daily scheduled task prepares the current and following months. Only line items with positive amounts carry forward. Stopping a series leaves existing occurrences in place.
+
+## Upgrading an existing installation
+
+Back up the database and keep your current configuration. Run `npm ci`, apply pending migrations with `npm run db:migrate:local` for local development or `npx wrangler d1 migrations apply DB --remote` for the deployed database, then deploy the matching application version. Avoid `db:reset` on an existing installation because it deletes local data.
 
 ## Localization
 
@@ -48,7 +64,7 @@ npm run db:reset
 npm run dev
 ```
 
-Open http://localhost:3000. `db:reset` creates a local database with fictional demo data; the sign-in details of the demo accounts are printed at the end. To try the first-time setup instead, apply the migration to an empty database (`npm run db:migrate:local`), keep `ADMIN_EMAIL` in `.dev.vars`, and register with that address at `/register`. In development the verification link is printed in the terminal.
+Open http://localhost:3000. `db:reset` creates a local database with fictional demo data; the sign-in details of the demo accounts are printed at the end. To try the first-time setup instead, apply the migrations to an empty database (`npm run db:migrate:local`), keep `ADMIN_EMAIL` in `.dev.vars`, and register with that address at `/register`. In development the verification link is printed in the terminal.
 
 Useful scripts:
 

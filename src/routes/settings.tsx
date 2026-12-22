@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { Select } from '#/components/Select'
+import { ServiceSubtypes } from '#/components/ServiceSubtypes'
 import { loadSettings, saveApprovals, saveJobType } from '#/data/settings'
-import { t } from '#/i18n'
+import { t, tn } from '#/i18n'
 import { APPROVER_ROLES, REQUEST_KINDS, ROLES, type ApprovalRules, type ApproverRole } from '#/lib/approvals'
 import { guard } from '#/lib/guard'
-import { jobTypeLabel, type JobType } from '#/lib/jobs'
+import { jobTypeLabel, type JobSubtype, type JobType } from '#/lib/jobs'
 import { roleLabel, type Role } from '#/lib/permissions'
 
 export const Route = createFileRoute('/settings')({
@@ -22,7 +23,7 @@ function Settings() {
       <p className="mt-2.5 max-w-[62ch] text-label text-muted">{t('settings.lead')}</p>
       <div className="mt-6 flex flex-col gap-6">
         <ApprovalsSection initial={data.approvals} />
-        <JobTypesSection initial={data.jobTypes} />
+        <JobTypesSection initial={data.jobTypes} initialSubtypes={data.jobSubtypes} money={data.money} />
       </div>
     </section>
   )
@@ -120,7 +121,9 @@ function ApprovalsSection({ initial }: { initial: ApprovalRules }) {
   )
 }
 
-function JobTypesSection({ initial }: { initial: JobType[] }) {
+function JobTypesSection({ initial, initialSubtypes, money }: { initial: JobType[]; initialSubtypes: JobSubtype[]; money: boolean }) {
+  const [subtypes, setSubtypes] = useState<JobSubtype[]>(initialSubtypes)
+  const [open, setOpen] = useState<string | null>(null)
   const [types, setTypes] = useState<JobType[]>(initial)
   const [label, setLabel] = useState('')
   const [editing, setEditing] = useState<{ id: string; label: string } | null>(null)
@@ -168,6 +171,11 @@ function JobTypesSection({ initial }: { initial: JobType[] }) {
             ) : (
               <>
                 <span className={`min-w-0 flex-1 text-label ${type.archived ? 'text-faint line-through' : 'text-ink'}`}>{jobTypeLabel(type)}</span>
+                {(!type.archived || subtypes.some((x) => x.typeId === type.id)) && (
+                  <button type="button" data-k={`subtypes-${type.id}`} aria-expanded={open === type.id} aria-controls={`subtypes-${type.id}`} onClick={() => setOpen(open === type.id ? null : type.id)} className="min-h-9 rounded-full px-2 py-1.5 text-micro font-semibold text-blue-ink">
+                    {tn('settings.subtypes.count', subtypes.filter((x) => x.typeId === type.id && !x.archived).length)}
+                  </button>
+                )}
                 {type.key && <span className="kar-pill off text-tab">{t('settings.jobTypes.builtIn')}</span>}
                 {type.archived && <span className="kar-pill wait text-tab">{t('settings.jobTypes.archived')}</span>}
                 {!type.key && !type.archived && (
@@ -180,6 +188,7 @@ function JobTypesSection({ initial }: { initial: JobType[] }) {
                 </button>
               </>
             )}
+            {open === type.id && <ServiceSubtypes type={type} subtypes={subtypes.filter((x) => x.typeId === type.id)} money={money} onSaved={setSubtypes} />}
           </li>
         ))}
       </ul>

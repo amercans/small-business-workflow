@@ -69,6 +69,15 @@ D1 has no row-level security, so the schema itself guards important invariants:
 
 All writes for one user action go in a single `db.batch()` together with their audit entries, so they succeed or fail together. Files are written to R2 before the batch; if the batch fails, the new objects are removed.
 
+## Jobs
+
+- **Contracts are expanded when read.** A monthly contract is one row (`jobs.contract = 1`) with a start and an end date. `contractOccurrences()` in `src/lib/jobPeriods.ts` turns it into one occurrence per month, limited to the requested period and to 120 months. A `CHECK` constraint enforces the same limit. The daily task skips contracts, so nothing is written after they end.
+- **Rolling repeats are copied.** Other repeating jobs (`repeat_monthly = 1`, `contract = 0`) still produce one stored job per month. Rows created before v0.3.0 keep this behaviour.
+- **Overlap check.** Before saving a repeat, the service compares the client, title and unit without regard to case or accents. An assertion in the same batch repeats the check on exact values, so two simultaneous saves cannot both succeed.
+- **One set of totals.** `src/lib/jobStats.ts` filters, sorts and adds up jobs. The list, the summary and the exports all use it, and amounts are added in minor units.
+- **Suggested prices.** The client sends the base price it displayed. The server calculates the amount itself and asserts that the stored base price is still the same. The effort is saved with the job, but changing it never recalculates an amount. Base prices and effort are left out of responses to users without `jobs.money`.
+- **Parent clients** are stored in `job_client_preferences.parent`. An assertion keeps them one level deep.
+
 ## Email
 
 Notification emails go through an outbox table. A message stores the template and raw parameters rather than rendered text; it is rendered at delivery time in the recipient's language. Delivery runs right after a write (without delaying the response) and every 15 minutes from cron, with claiming, retries and expiry so a message is not sent twice.
@@ -90,8 +99,9 @@ Providers: `MAIL_MODE=log` writes to the Worker log, `resend` sends through the 
 
 - **Holidays** come from `src/holidays/<country>.ts`, selected with `HOLIDAY_COUNTRY`. Leave day counts skip weekends and holidays, and half-day holiday eves count as half days.
 - **Currency.** Amounts are stored as integers in minor units; every expense line and invoice keeps its original currency (TRY, USD or EUR), the rate used and the converted amount in the base currency (`CURRENCY`), which reports use. Rates come from one provider interface: the Central Bank of the Republic of Türkiye when the base is TRY, the European Central Bank's daily reference rates (with cross rates) when the base is USD or EUR. If fetching fails, rates can be entered manually.
+- **Local days.** Timestamps are stored in UTC. `localDay()` converts them to the configured `TIME_ZONE` wherever a day or month matters, such as reports and undated jobs.
 - **VAT rates** and the stored exchange rates can only be changed by administrators.
-- **Job types** are an administrator-edited list with a generic default set.
+- **Services** (`job_types`) and their subcategories (`job_subtypes`) are administrator-edited lists. Services come with a generic default set.
 - **Books start date.** Invoices dated before `BOOKS_START_DATE` stay visible for reference but are excluded from accounting emails and financial reports, which helps when importing older records.
 - **Legal templates** are per language, filled from `COMPANY_*` variables, and always shown with a notice that they are templates.
 
@@ -100,7 +110,7 @@ Providers: `MAIL_MODE=log` writes to the Worker log, `resend` sends through the 
 | Cron | Work |
 | --- | --- |
 | every 15 minutes | deliver queued emails; fetch missing exchange rates |
-| daily 06:00 UTC | reminders (pending approvals, expiring agreements, software renewals), expired session cleanup, recurring jobs for this month and next, exchange rates |
+| daily 06:00 UTC | reminders (pending approvals, expiring agreements, software renewals), expired session cleanup, rolling repeats for this month and next, exchange rates |
 | 14:00 UTC on days 28–31 | on the last day of the month, queue the monthly invoice bundle for accounting |
 
 ## Testing

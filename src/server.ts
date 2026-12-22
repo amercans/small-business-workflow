@@ -21,7 +21,7 @@ import type { AuthMode } from './server/auth/pages'
 import { deliverAccounting, monthEndInvoiceMails } from './server/accounting'
 import { dailyMails, deliver, enqueue } from './server/notify'
 import { materializeRecurringJobs } from './server/services/jobRecurrence'
-import { nextMonth } from './server/services/jobs'
+import { nextMonth } from './lib/jobPeriods'
 import { todayISO } from './server/time'
 
 const localeStore = new AsyncLocalStorage<Locale>()

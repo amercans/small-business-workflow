@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Field, fieldA11y } from './Field'
@@ -8,11 +8,14 @@ import { MoneyInput } from './MoneyInput'
 import { RequestSheet, SheetAside, SheetLayout } from './RequestSheet'
 import { Select } from './Select'
 import { archiveJob, saveClientPreference, saveJob, type Job, type JobsPage, type PricedJob } from '#/data/jobs'
-import { jobMoneySchema, jobSchema, jobTypeLabel, type JobKind, type JobType } from '#/lib/jobs'
+import { localDay } from '#/lib/day'
+import { monthYear } from '#/lib/finance'
+import { becomesContract, spanMonths, spansMonths } from '#/lib/jobPeriods'
+import { EFFORTS, jobMoneySchema, jobSchema, jobTypeLabel, suggestedPrice, type JobKind, type JobSubtype, type JobType } from '#/lib/jobs'
 import { formatDay } from '#/lib/leave'
-import { formatAmount, parseMoney } from '#/lib/money'
+import { formatAmount, formatMoney, parseMoney } from '#/lib/money'
 import { useSubmit, type FailResult } from '#/lib/useSubmit'
-import { t } from '#/i18n'
+import { intlLocale, t, tn } from '#/i18n'
 
 export interface JobTarget {
   job: Job | null
@@ -20,7 +23,9 @@ export interface JobTarget {
 }
 
 const dayYear = (iso: string) => `${formatDay(iso)} ${iso.slice(0, 4)}`
-const stamp = (iso: string) => dayYear(iso.slice(0, 10))
+const stamp = (iso: string) => dayYear(localDay(iso))
+const times = (n: number) => `${new Intl.NumberFormat(intlLocale()).format(n)}×`
+const clean = (name: string) => name.trim().replace(/\s+/g, ' ')
 
 export function JobSheet({ target, page, onClose, onDone, onInvoicesChanged, returnKey }: { target: JobTarget | null; page: JobsPage; onClose: () => void; onDone: (message: string) => void; onInvoicesChanged: () => void; returnKey: string }) {
   const [confirming, setConfirming] = useState(false)
@@ -80,13 +85,13 @@ export function JobSheet({ target, page, onClose, onDone, onInvoicesChanged, ret
               onChanged={onInvoicesChanged}
             />
           ) : (
-            job && <JobReadOnly job={job} types={page.types} onClose={onClose} onChanged={onInvoicesChanged} />
+            job && <JobReadOnly job={job} types={page.types} subtypes={page.subtypes} onClose={onClose} onChanged={onInvoicesChanged} />
           ))}
       </RequestSheet>
       <ConfirmDialog
         open={confirming}
         title={t('jobs.sheet.deleteTitle')}
-        body={job ? t('jobs.sheet.deleteBody', { title: job.title }) : ''}
+        body={job?.contract ? t('jobs.contract.deleteBody', { count: job.contract.months, title: job.title }) : job ? t('jobs.sheet.deleteBody', { title: job.title }) : ''}
         confirmLabel={t('jobs.sheet.deleteConfirm')}
         busy={archiving}
         onConfirm={doArchive}
@@ -155,7 +160,14 @@ const KindChip = ({ label }: { label: string }) => (
 
 const dates = (start: string | null | undefined, end: string | null | undefined) => (start && end ? `${dayYear(start)} – ${dayYear(end)}` : start ? dayYear(start) : end ? dayYear(end) : null)
 
-function JobReadOnly({ job, types, onClose, onChanged }: { job: Job; types: JobType[]; onClose: () => void; onChanged: () => void }) {
+const ContractLine = ({ from, to, months }: { from: string; to: string; months: number }) => (
+  <p className="mt-3 text-link text-ink">
+    {t('jobs.contract.preview', { from: monthYear(from), to: monthYear(to) })}
+    <span className="mt-0.5 block text-small text-muted">{tn('jobs.contract.months', months)}</span>
+  </p>
+)
+
+function JobReadOnly({ job, types, subtypes, onClose, onChanged }: { job: Job; types: JobType[]; subtypes: JobSubtype[]; onClose: () => void; onChanged: () => void }) {
   const row = (label: string, value: string | null) => (
     <div>
       <dt className="mb-1.5 text-micro font-semibold text-muted">{label}</dt>
@@ -173,6 +185,7 @@ function JobReadOnly({ job, types, onClose, onChanged }: { job: Job; types: JobT
       summary={
         <div className="rounded-glass bg-surface p-4 max-lg:p-0">
           <KindChip label={kindLabel(types, job.kind)} />
+          {job.contract && <ContractLine from={job.contract.from} to={job.contract.to} months={job.contract.months} />}
           {dates(job.start, job.end) && <p className="num mt-3 text-link text-muted">{dates(job.start, job.end)}</p>}
         </div>
       }
@@ -183,8 +196,9 @@ function JobReadOnly({ job, types, onClose, onChanged }: { job: Job; types: JobT
           {row(t('jobs.sheet.client'), job.client)}
           {row(t('jobs.sheet.unit'), job.unit)}
         </div>
-        <div className="grid gap-5 sm:grid-cols-3">
+        <div className="grid gap-5 sm:grid-cols-2">
           {row(t('jobs.sheet.kind'), kindLabel(types, job.kind))}
+          {row(t('jobs.sheet.subtype'), subtypes.find((x) => x.id === job.subtype)?.label ?? null)}
           {row(t('jobs.sheet.start'), job.start ? dayYear(job.start) : null)}
           {row(t('jobs.sheet.end'), job.end ? dayYear(job.end) : null)}
         </div>
@@ -227,6 +241,9 @@ function JobForm({
   const [unit, setUnit] = useState(job?.unit ?? '')
   const [title, setTitle] = useState(job?.title ?? '')
   const [kind, setKind] = useState<JobKind | ''>(job?.kind ?? '')
+  const [subtype, setSubtype] = useState(job?.subtype ?? '')
+  const [effort, setEffort] = useState<number | null>(job ? (priced?.effort ?? null) : 1)
+  const [manual, setManual] = useState(false)
   const [start, setStart] = useState(job?.start ?? '')
   const [end, setEnd] = useState(job?.end ?? '')
   const [note, setNote] = useState(job?.note ?? '')
@@ -235,12 +252,25 @@ function JobForm({
   const [repeatMonthly, setRepeatMonthly] = useState(job?.repeatMonthly ?? false)
   const [items, setItems] = useState(() => (job?.items ?? []).map(i => ({ id: i.id as string | undefined, title: i.title, unit: i.unit ?? '', amount: i.amount == null ? '' : formatAmount(i.amount) })))
   const [defaultNotBillable, setDefaultNotBillable] = useState(page.clientPreferences?.find(p => p.client === job?.client)?.notBillable ?? false)
+  const [parent, setParent] = useState(page.clientPreferences?.find(p => p.client === job?.client)?.parent ?? '')
   const [preferenceBusy, setPreferenceBusy] = useState(false)
   const [preferenceMessage, setPreferenceMessage] = useState('')
   const [preferenceVersion, setPreferenceVersion] = useState<number | null>(null)
   const amountRef = useRef<HTMLDivElement>(null)
 
-  const snap = JSON.stringify([client, unit, title, kind, start, end, note, amount, notBillable, items, repeatMonthly])
+  const subtypes = page.subtypes.filter((x) => x.typeId === kind && (!x.archived || x.id === job?.subtype))
+  const basePrice = page.subtypes.find((x) => x.id === subtype)?.basePrice ?? null
+  const oneOff = !job && !repeatMonthly && !notBillable && items.length === 0
+  const rate = money && oneOff && basePrice != null ? { base: basePrice, effort: effort ?? 1, price: suggestedPrice(basePrice, effort ?? 1) } : null
+  const suggested = rate && !manual ? rate : null
+  const shownAmount = suggested ? formatAmount(suggested.price) : amount
+
+  const contract = becomesContract(job && { repeat: job.repeatMonthly === true, contract: !!job.contract, start: job.start, end: job.end }, { repeat: repeatMonthly, start, end })
+  const span = contract && start && end && start <= end ? { from: start.slice(0, 7), to: end.slice(0, 7), months: spanMonths(start, end) } : null
+  const legacy = !!job?.repeatMonthly && !job.contract && repeatMonthly && spansMonths(job.start, job.end)
+  const itemTotal = items.length && !items.some(i => parseMoney(i.amount) == null) ? items.reduce((sum, i) => sum + (parseMoney(i.amount) ?? 0), 0) : null
+
+  const snap = JSON.stringify([client, unit, title, kind, subtype, effort, start, end, note, shownAmount, notBillable, items, repeatMonthly])
   const [initialSnap] = useState(snap)
   const isDirty = snap !== initialSnap
   useEffect(() => {
@@ -254,16 +284,22 @@ function JobForm({
     return () => cancelAnimationFrame(id)
   }, [focus])
 
-  const amountN = parseMoney(amount)
+  const amountN = parseMoney(shownAmount)
+  const monthly = items.length ? itemTotal : amountN
 
   const { errors, warning, busy, run, clear } = useSubmit({
     schema: formSchema,
-    submit: (input) => saveJob(input as Parameters<typeof saveJob>[0]),
+    submit: async (input) => {
+      const sent = input as Parameters<typeof saveJob>[0]
+      const result = await saveJob(sent)
+      if (!result.ok && sent.money?.suggestion) onChanged()
+      return result
+    },
     onClose,
     onSubmitted: () => onDone(job ? t('jobs.sheet.saved', { title: title.trim() }) : t('jobs.sheet.created', { title: title.trim() })),
     build: () => ({
-      job: { id: job?.id, version: editVersion, client, title, unit: unit || undefined, kind: kind || undefined, start: start || undefined, end: end || undefined, note: note || undefined, repeatMonthly, items: items.map(i => ({ id: i.id, title: i.title, unit: i.unit || undefined })) },
-      ...(money ? { money: { amount: notBillable || items.length ? null : amountN, notBillable, items: items.map(i => ({ id: i.id, title: i.title, unit: i.unit || undefined, amount: notBillable ? null : parseMoney(i.amount) })) } } : {}),
+      job: { id: job?.id, version: editVersion, client, title, unit: unit || undefined, kind: kind || undefined, subtype: subtype || null, start: start || undefined, end: end || undefined, note: note || undefined, repeatMonthly, items: items.map(i => ({ id: i.id, title: i.title, unit: i.unit || undefined })) },
+      ...(money ? { money: { amount: notBillable || items.length ? null : amountN, notBillable, effort: subtype ? effort : null, ...(suggested ? { suggestion: { basePrice: suggested.base } } : {}), items: items.map(i => ({ id: i.id, title: i.title, unit: i.unit || undefined, amount: notBillable ? null : parseMoney(i.amount) })) } } : {}),
     }),
   })
   const err = (k: string) => pick(errors, k)
@@ -279,10 +315,12 @@ function JobForm({
       summary={
         money ? (
           <MoneyPanel
-            amount={items.length ? (items.some(i => parseMoney(i.amount) == null) ? '' : formatAmount(items.reduce((sum, i) => sum + (parseMoney(i.amount) ?? 0), 0))) : amount}
+            amount={items.length ? (itemTotal == null ? '' : formatAmount(itemTotal)) : shownAmount}
             derived={items.length > 0}
             onAmount={(v) => {
+              if (v === shownAmount) return
               setAmount(v)
+              setManual(true)
               clear('job.amount')
               clear('amount')
             }}
@@ -294,6 +332,23 @@ function JobForm({
               clear('job.amount')
               clear('amount')
             }}
+            extra={
+              rate ? (
+                <div className="mt-2 text-small text-muted">
+                  <p className="num">{t('jobs.pricing.suggested', { base: formatMoney(rate.base), effort: times(rate.effort), amount: formatMoney(rate.price) })}</p>
+                  {manual && (
+                    <button type="button" data-k="use-suggested" onClick={() => { setManual(false); clear('money.amount') }} className="mt-1.5 font-medium text-blue-ink">
+                      {t('jobs.pricing.use')}
+                    </button>
+                  )}
+                </div>
+              ) : notBillable ? null : (
+                <>
+                  {!job && basePrice != null && <p className="mt-2 text-small text-faint">{t('jobs.pricing.oneOff')}</p>}
+                  {span && monthly != null && <p className="num mt-2 text-small text-muted">{t('jobs.contract.total', { amount: formatMoney(monthly), total: formatMoney(Math.round(monthly * 100) * span.months / 100) })}</p>}
+                </>
+              )
+            }
           />
         ) : (
           <div className="rounded-glass bg-surface p-4 max-lg:p-0">
@@ -319,7 +374,7 @@ function JobForm({
     >
       <div className="mt-5 grid gap-3.5 sm:grid-cols-2">
         <Field id="job-client" label={t('jobs.sheet.client')} error={err('client')}>
-          <input {...fieldA11y('job-client', err('client'))} type="text" list="job-clients" autoComplete="off" maxLength={120} value={client} onChange={(e) => { setClient(e.target.value); setPreferenceVersion(null); setPreferenceMessage(''); const pref = page.clientPreferences?.find(p => p.client === e.target.value.trim().replace(/\s+/g, ' ')); setDefaultNotBillable(pref?.notBillable ?? false); if (!job && money) setNotBillable(pref?.notBillable ?? false); clear('job.client'); clear('client') }} className="input" />
+          <input {...fieldA11y('job-client', err('client'))} type="text" list="job-clients" autoComplete="off" maxLength={120} value={client} onChange={(e) => { setClient(e.target.value); setPreferenceVersion(null); setPreferenceMessage(''); const pref = page.clientPreferences?.find(p => p.client === clean(e.target.value)); setParent(pref?.parent ?? ''); setDefaultNotBillable(pref?.notBillable ?? false); if (!job && money) setNotBillable(pref?.notBillable ?? false); clear('job.client'); clear('client') }} className="input" />
           <datalist id="job-clients">
             {page.clients.map((c) => (
               <option key={c} value={c} />
@@ -328,7 +383,7 @@ function JobForm({
         </Field>
         <Field id="job-unit" label={t('jobs.sheet.unit')} optional error={err('unit')}>
           <input {...fieldA11y('job-unit', err('unit'))} type="text" list="job-units" maxLength={120} value={unit} onChange={(e) => { setUnit(e.target.value); clear('job.unit'); clear('unit') }} className="input" />
-          <datalist id="job-units">{[...new Set(page.units.filter(i => !client.trim() || i.client === client.trim().replace(/\s+/g, ' ')).map(i => i.unit))].map(unit => <option key={unit} value={unit} />)}</datalist>
+          <datalist id="job-units">{[...new Set(page.units.filter(i => !client.trim() || i.client === clean(client)).map(i => i.unit))].map(unit => <option key={unit} value={unit} />)}</datalist>
         </Field>
       </div>
 
@@ -336,9 +391,9 @@ function JobForm({
         <input {...fieldA11y('job-title', err('title'))} type="text" maxLength={200} value={title} onChange={(e) => { setTitle(e.target.value); clear('job.title'); clear('title') }} className="input" />
       </Field>
 
-      <div className="mt-5.5 grid gap-3.5 sm:grid-cols-[1.2fr_1fr_1fr]">
+      <div className={`mt-5.5 grid gap-3.5 ${money && subtype ? 'sm:grid-cols-[1fr_1.2fr_0.7fr]' : 'sm:grid-cols-2'}`}>
         <Field id="job-kind" label={t('jobs.sheet.kind')} error={err('kind')}>
-          <Select {...fieldA11y('job-kind', err('kind'))} value={kind} onChange={(e) => { setKind(e.target.value as JobKind); clear('job.kind'); clear('kind') }}>
+          <Select {...fieldA11y('job-kind', err('kind'))} value={kind} onChange={(e) => { setKind(e.target.value as JobKind); setSubtype(''); clear('job.subtype'); clear('job.kind'); clear('kind') }}>
             <option value="" disabled>
               {t('jobs.sheet.choose')}
             </option>
@@ -351,6 +406,28 @@ function JobForm({
               ))}
           </Select>
         </Field>
+        {(subtypes.length > 0 || subtype) && (
+          <Field id="job-subtype" label={t('jobs.sheet.subtype')} optional error={err('subtype')}>
+            <Select {...fieldA11y('job-subtype', err('subtype'))} value={subtype} onChange={(e) => { setSubtype(e.target.value); if (effort == null) setEffort(1); clear('job.subtype') }}>
+              <option value="">{t('jobs.sheet.noSubtype')}</option>
+              {subtypes.map((x) => (
+                <option key={x.id} value={x.id}>{x.label}</option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        {money && subtype && (
+          <Field id="job-effort" label={t('jobs.pricing.effort')} error={err('effort')} hint={job ? t('jobs.pricing.effortHint') : undefined}>
+            <Select {...fieldA11y('job-effort', err('effort'), job ? 'x' : undefined)} value={effort ?? ''} onChange={(e) => setEffort(e.target.value ? Number(e.target.value) : null)}>
+              {effort == null && <option value="">—</option>}
+              {EFFORTS.map((n) => (
+                <option key={n} value={n}>{times(n)}</option>
+              ))}
+            </Select>
+          </Field>
+        )}
+      </div>
+      <div className="mt-5.5 grid gap-3.5 sm:grid-cols-2">
         <Field id="job-start" label={t('jobs.sheet.start')} optional error={err('start')}>
           <input {...fieldA11y('job-start', err('start'))} type="date" value={start} onChange={(e) => { setStart(e.target.value); clear('job.start'); clear('start'); clear('job.end'); clear('end') }} className="input" />
         </Field>
@@ -360,7 +437,16 @@ function JobForm({
       </div>
 
       {!job?.recurrenceSourceId && <label className="mt-5.5 flex items-start gap-2 text-link"><input type="checkbox" checked={repeatMonthly} onChange={e => setRepeatMonthly(e.target.checked)} /><span>{t('jobsWorkflow.repeat')}<small className="mt-1 block text-faint">{t('jobsWorkflow.repeatHint')}</small></span></label>}
-      {<section className="mt-5.5 border-t border-hairline pt-4">
+      {span && (
+        <div data-k="contract-preview" className="mt-3 rounded-xl bg-blue/10 px-4 py-3">
+          <p className="text-link font-semibold text-ink">{t('jobs.contract.preview', { from: monthYear(span.from), to: monthYear(span.to) })} · {tn('jobs.contract.months', span.months)}</p>
+          <p className="mt-1 text-small text-muted">{t('jobs.contract.previewHint')}</p>
+        </div>
+      )}
+      {contract && !(start && end) && <p className="mt-2 text-small text-status-rejected">{t('jobs.contract.datesRequired')}</p>}
+      {legacy && <p className="mt-2 text-small text-muted">{t('jobs.contract.legacyHint')}</p>}
+      {job?.contract && !repeatMonthly && <p className="mt-2 text-small text-status-pending">{t('jobs.contract.offHint')}</p>}
+      <section className="mt-5.5 border-t border-hairline pt-4">
         <h3 className="text-label font-semibold">{t('jobsWorkflow.items')}</h3>
         {money && <p className="mt-1 text-small text-faint">{t('jobsWorkflow.itemTotal')}</p>}
         {items.map((item, index) => <div key={item.id ?? `new-${index}`} className="mt-3 grid gap-2 rounded-xl border border-hairline p-3">
@@ -370,15 +456,19 @@ function JobForm({
           <button type="button" className="text-link text-status-rejected" onClick={() => setItems(previous => previous.filter((_, n) => n !== index))}>{t('jobsWorkflow.removeItem')}</button>
         </div>)}
         <button type="button" className="btn btn-sec mt-3" disabled={items.length >= 50} onClick={() => setItems(previous => [...previous, { id: undefined, title: '', unit: '', amount: '' }])}>{t('jobsWorkflow.addItem')}</button>
-      </section>}
+      </section>
       {money && <section className="mt-5.5 border-t border-hairline pt-4">
+        <Field id="job-parent" label={t('jobs.parent.label')} optional hint={t('jobs.parent.hint')} className="mb-4">
+          <input {...fieldA11y('job-parent', undefined, 'x')} type="text" list="job-parents" autoComplete="off" maxLength={120} value={parent} onChange={e => { setParent(e.target.value); setPreferenceMessage('') }} className="input" />
+          <datalist id="job-parents">{[...new Set([...(page.clientPreferences ?? []).flatMap(p => p.parent ? [p.parent] : []), ...page.clients])].filter(c => c !== clean(client)).map(c => <option key={c} value={c} />)}</datalist>
+        </Field>
         <label className="flex items-center gap-2 text-link"><input type="checkbox" checked={defaultNotBillable} onChange={e => setDefaultNotBillable(e.target.checked)} />{t('jobsWorkflow.clientDefault')}</label>
         <p className="mt-1 text-small text-faint">{t('jobsWorkflow.clientDefaultHint')}</p>
         <button type="button" className="btn btn-sec mt-3" disabled={preferenceBusy || !client.trim()} onClick={async () => {
           if (preferenceBusy) return
           setPreferenceBusy(true); setPreferenceMessage('')
-          const version = preferenceVersion ?? page.clientPreferences?.find(p => p.client === client.trim().replace(/\s+/g, ' '))?.version ?? 0
-          const result = await saveClientPreference({ client, notBillable: defaultNotBillable, version })
+          const version = preferenceVersion ?? page.clientPreferences?.find(p => p.client === clean(client))?.version ?? 0
+          const result = await saveClientPreference({ client, notBillable: defaultNotBillable, parent: parent.trim() || null, version })
           setPreferenceBusy(false)
           if (!result.ok) setPreferenceMessage(result.error)
           else { setPreferenceVersion(version + 1); setPreferenceMessage(t('jobsWorkflow.preferenceSaved')); onChanged() }
@@ -398,6 +488,7 @@ function JobForm({
 
 function MoneyPanel({
   derived,
+  extra,
   amount,
   onAmount,
   amountError,
@@ -406,6 +497,7 @@ function MoneyPanel({
   onNotBillable,
 }: {
   derived?: boolean
+  extra?: ReactNode
   amount: string
   onAmount: (v: string) => void
   amountError?: string
@@ -429,6 +521,7 @@ function MoneyPanel({
             <MoneyInput {...fieldA11y('job-amount', amountError, 'x')} value={amount} onChange={onAmount} />
           </Field>
         )}
+        {extra}
         <label className="mt-3.5 flex cursor-pointer items-start gap-2.5 text-link font-medium text-ink">
           <input type="checkbox" checked={notBillable} onChange={(e) => onNotBillable(e.target.checked)} className="mt-0.5 size-4.5 shrink-0 accent-(--color-blue-ink)" />
           <span>

@@ -6,6 +6,7 @@ import { formatDate } from '#/i18n/format'
 import { t } from '#/i18n'
 import type { Asset } from '#/data/inventory'
 import type { Invoice } from '#/data/invoices'
+import { localDay } from '#/lib/day'
 import type { MonthData, OverviewData } from '#/data/finance'
 import { breakdownTotal, monthLong } from '#/lib/finance'
 import type { AppUser } from '#/data/users'
@@ -164,21 +165,24 @@ export async function listInvoices(ctx: Ctx): Promise<Invoice[]> {
   return rows.map((r) => toInvoice(r, items.get(r.id) ?? [], links.get(r.id) ?? []))
 }
 
-export async function settleInvoice(ctx: Ctx, input: unknown): Promise<{ ok: true; settledOn: string | null } | Fail> {
+export async function settleInvoice(ctx: Ctx, input: unknown): Promise<{ ok: true; settledOn: string | null; version: number } | Fail> {
   const { db, user } = ctx
   must(user, { a: 'invoice.update' })
   const p = parsed(settleSchema, input)
   if (!p.ok) return p.res
-  const { id, settledOn } = p.data
-  const inv = await db.prepare(`SELECT invoice_date, settled_on FROM invoices WHERE id = ? AND archived_at IS NULL`).bind(id).first<{ invoice_date: string; settled_on: string | null }>()
+  const { id, settledOn, version } = p.data
+  const stale = fail(t('server.invoices.stale'))
+  const inv = await db.prepare(`SELECT invoice_date, settled_on, version FROM invoices WHERE id = ? AND archived_at IS NULL`).bind(id).first<{ invoice_date: string; settled_on: string | null; version: number }>()
   if (!inv) return fail(t('server.invoices.notFound'))
+  if (inv.version !== version) return stale
   if (settledOn && settledOn < inv.invoice_date) return fail(t('server.invoices.beforeInvoice'), 'settledOn')
   if (settledOn && settledOn > today(ctx)) return fail(t('server.invoices.noFuture'), 'settledOn')
   const err = await commit(ctx, [
-    db.prepare(`UPDATE invoices SET settled_on = ?, updated_at = ?, updated_by = ?, version = version + 1 WHERE id = ? AND archived_at IS NULL`).bind(settledOn, nowIso(), user.id, id),
+    assertion(db, 'invoice_stale', `NOT EXISTS (SELECT 1 FROM invoices WHERE id = ? AND version = ? AND archived_at IS NULL)`, id, version),
+    db.prepare(`UPDATE invoices SET settled_on = ?, updated_at = ?, updated_by = ?, version = version + 1 WHERE id = ? AND version = ? AND archived_at IS NULL`).bind(settledOn, nowIso(), user.id, id, version),
     audit(db, { actorId: user.id, action: 'invoice.settle', entityType: 'invoice', entityId: id, before: { settledOn: inv.settled_on }, after: { settledOn } }),
-  ], [])
-  return err ?? { ok: true, settledOn }
+  ], [], { invoice_stale: stale })
+  return err ?? { ok: true, settledOn, version: version + 1 }
 }
 
 export async function createInvoice(ctx: Ctx, input: FormInput): Promise<{ ok: true; invoice: Invoice; assets: number } | Fail> {
@@ -1206,7 +1210,7 @@ export async function overview(ctx: Ctx): Promise<OverviewData> {
     }
   })
 
-  const oldest = pend?.oldest ? Math.round((Date.parse(day) - Date.parse(pend.oldest.slice(0, 10))) / 86_400_000) : 0
+  const oldest = pend?.oldest ? Math.round((Date.parse(day) - Date.parse(localDay(pend.oldest))) / 86_400_000) : 0
   return {
     todayISO: day,
     currentKey: keys[11],

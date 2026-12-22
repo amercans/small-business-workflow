@@ -44,7 +44,7 @@ function SettleBadge({ i, today }: { i: Invoice; today: string }) {
   )
 }
 
-function SettleCell({ i, today, onChange }: { i: Invoice; today: string; onChange: (settledOn: string | null) => void }) {
+function SettleCell({ i, today, onChange }: { i: Invoice; today: string; onChange: (next: { settledOn: string | null; version: number }) => void }) {
   const [editing, setEditing] = useState(false)
   const [date, setDate] = useState(today)
   const [busy, setBusy] = useState(false)
@@ -52,10 +52,10 @@ function SettleCell({ i, today, onChange }: { i: Invoice; today: string; onChang
   const save = async (value: string | null) => {
     setBusy(true)
     setError('')
-    const r = await settleInvoice({ id: i.id, settledOn: value })
+    const r = await settleInvoice({ id: i.id, version: i.version, settledOn: value })
     setBusy(false)
     if (r.ok) {
-      onChange(r.settledOn)
+      onChange({ settledOn: r.settledOn, version: r.version })
       setEditing(false)
     } else setError(r.error)
   }
@@ -217,7 +217,7 @@ function Invoices() {
 
   const columns: Column<Invoice>[] = all
     ? tab === 'out'
-      ? [...base(openEdit), { key: 'settle', header: t('invoices.list.collection'), cell: (i) => <SettleCell i={i} today={session.todayISO} onChange={(settledOn) => setList((l) => l.map((x) => (x.id === i.id ? { ...x, settledOn } : x)))} /> }]
+      ? [...base(openEdit), { key: 'settle', header: t('invoices.list.collection'), cell: (i) => <SettleCell i={i} today={session.todayISO} onChange={(next) => setList((l) => l.map((x) => (x.id === i.id ? { ...x, ...next } : x)))} /> }]
       : [...base(openEdit), { key: 'inv', header: t('invoices.list.links'), className: 'lg:pl-4', cell: (i) => <LinksCell i={i} /> }]
     : base().filter((c) => c.key !== 'vat' && c.key !== 'net')
 

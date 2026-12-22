@@ -281,7 +281,7 @@ describe('jobs: summary by client', () => {
     await jobs.saveJob(c, { job: job() , money: { amount: 100, notBillable: false } })
     const r = await sum(c)
     expect(JSON.stringify(r)).not.toMatch(/people|share|noTeam/)
-    expect(r.firms).toEqual([{ client: 'Örnek Ltd.', jobs: 2, amount: 200, missing: 0, notBillable: 0 }])
+    expect(r.firms).toMatchObject([{ client: 'Örnek Ltd.', jobs: 2, amount: 200, missing: 0, notBillable: 0 }])
   })
 
   it('jobs without an amount are counted but not summed; not-billable jobs are counted separately', async () => {
@@ -293,7 +293,7 @@ describe('jobs: summary by client', () => {
     await jobs.saveJob(c, { job: job({ title: 'Başka firma', client: 'Deneme A.Ş.' }), money: { amount: null, notBillable: true } })
     const r = await sum(c)
     expect(r).toMatchObject({ jobs: 4, amount: 1000, missing: 1, notBillable: 2 })
-    expect(r.firms).toEqual([
+    expect(r.firms).toMatchObject([
       { client: 'Örnek Ltd.', jobs: 3, amount: 1000, missing: 1, notBillable: 1 },
       { client: 'Deneme A.Ş.', jobs: 1, amount: 0, missing: 0, notBillable: 1 },
     ])

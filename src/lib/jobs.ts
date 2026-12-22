@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { t } from '#/i18n'
 import { isValidISO } from './leave'
+import { MAX_CONTRACT_MONTHS, spanMonths, spansMonths } from './jobPeriods'
 import { labels, lt, optText, reqText } from './schema'
 
 export const DEFAULT_JOB_TYPE_KEYS = ['project', 'consulting', 'design', 'development', 'marketing', 'support', 'other'] as const
@@ -22,6 +23,33 @@ export const jobTypeSchema = z.object({
   archived: z.boolean().default(false),
 })
 export type JobTypeInput = z.input<typeof jobTypeSchema>
+
+export interface JobSubtype {
+  id: string
+  typeId: string
+  label: string
+  archived: boolean
+  version: number
+  basePrice?: number | null
+}
+
+export const jobSubtypeSchema = z.object({
+  id: z.string().length(26).optional(),
+  version: z.number().int().min(1).optional(),
+  typeId: z.string().min(1).max(26),
+  label: reqText(lt('settings.subtypes.labelRequired'), 60),
+  basePrice: z.number().positive({ error: lt('schemas.common.amountPositive') }).max(10_000_000_000, { error: lt('schemas.common.amountTooLarge') }).nullable().optional(),
+  archived: z.boolean().default(false),
+})
+export type JobSubtypeInput = z.input<typeof jobSubtypeSchema>
+
+export const EFFORTS = [1, 1.5, 2, 2.5, 3] as const
+
+const isEffort = (n: number) => (EFFORTS as readonly number[]).includes(n)
+
+export const suggestedMinor = (baseMinor: number, effort: number): number => Math.round((baseMinor * Math.round(effort * 100)) / 100)
+
+export const suggestedPrice = (basePrice: number, effort: number): number => suggestedMinor(Math.round(basePrice * 100), effort) / 100
 
 export const JOB_STATUSES = ['done', 'active', 'not_started'] as const
 export type JobStatus = (typeof JOB_STATUSES)[number]
@@ -46,6 +74,7 @@ export const jobSchema = z
     title: reqText(lt('schemas.job.titleRequired'), 200),
     unit: optText(120),
     kind: z.string({ error: lt('schemas.job.kindRequired') }).trim().min(1, { error: lt('schemas.job.kindRequired') }).max(26),
+    subtype: z.string().length(26).nullable().optional(),
     start: optDay(lt('schemas.job.startInvalid')),
     end: optDay(lt('schemas.job.endInvalid')),
     note: optText(2000),
@@ -55,6 +84,7 @@ export const jobSchema = z
   .superRefine((v, ctx) => {
     if (v.id && !v.version) ctx.addIssue({ code: 'custom', path: ['version'], message: t('schemas.common.invalidRecord') })
     if (v.start && v.end && v.end < v.start) ctx.addIssue({ code: 'custom', path: ['end'], message: t('schemas.job.endBeforeStart') })
+    if (v.repeatMonthly && v.start && v.end && spansMonths(v.start, v.end) && spanMonths(v.start, v.end) > MAX_CONTRACT_MONTHS) ctx.addIssue({ code: 'custom', path: ['end'], message: t('schemas.job.contractTooLong', { max: MAX_CONTRACT_MONTHS }) })
   })
 export type JobInput = z.input<typeof jobSchema>
 
@@ -66,6 +96,8 @@ export const jobMoneySchema = z.object({
   amount: z.number().min(0, { error: lt('schemas.common.amountNegative') }).max(10_000_000_000, { error: lt('schemas.common.amountTooLarge') }).nullable(),
   notBillable: z.boolean().default(false),
   items: z.array(jobItemSchema).max(50).optional(),
+  effort: z.number().refine(isEffort, { error: lt('schemas.job.effortInvalid') }).nullable().optional(),
+  suggestion: z.object({ basePrice: z.number().positive().max(10_000_000_000) }).optional(),
 })
 export type JobMoneyInput = z.input<typeof jobMoneySchema>
 

@@ -1,13 +1,15 @@
 import { strToU8, zipSync } from 'fflate'
-import type { JobQuery } from '#/data/jobs'
+import type { JobQuery, PricedJob } from '#/data/jobs'
 import { t } from '#/i18n'
+import { isSingleMonth, isWholeMonths } from '#/lib/jobPeriods'
 import { jobTypeLabel } from '#/lib/jobs'
+import { jobMonth, tallyJobs, type Tally } from '#/lib/jobStats'
 import { must } from '../auth/authorize'
 import type { Ctx } from '../ctx'
 import { audit } from '../db/d1'
 import { buildXlsx } from '../xlsx'
 import type { Sheet } from './reports'
-import { listJobs } from './jobs'
+import { jobsReport } from './jobs'
 
 const xml = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
 
@@ -23,25 +25,50 @@ export function buildJobsDocx(sheets: Sheet[]): Uint8Array {
 
 export async function exportJobs(ctx: Ctx, query: JobQuery, format: 'xlsx' | 'docx') {
   must(ctx.user, { a: 'jobs.money' })
-  const page = await listJobs(ctx, query)
-  if (!page.money) throw new Error('Forbidden')
-  const firms = new Map<string, { count: number; minor: number; missing: number; notBillable: number }>()
-  const months = new Map<string, { count: number; minor: number; missing: number; notBillable: number }>()
-  for (const j of page.jobs) {
-    const month = (j.end ?? new Date(new Date(j.createdAt).getTime() + 3 * 3600000).toISOString()).slice(0, 7)
-    for (const [map, key] of [[firms, j.client], [months, month]] as const) {
-      const value = map.get(key) ?? { count: 0, minor: 0, missing: 0, notBillable: 0 }
-      value.count++; if (j.notBillable) value.notBillable++; else if (j.amount == null) value.missing++; value.minor += j.notBillable ? 0 : Math.round((j.amount ?? 0) * 100)
-      map.set(key, value)
-    }
-  }
+  const { page, summary } = await jobsReport(ctx, query)
+  const kindName = (id: string) => jobTypeLabel(page.types.find((k) => k.id === id), id)
+  const subtypeName = (id?: string) => page.subtypes.find((s) => s.id === id)?.label ?? ''
+  const status = (j: PricedJob) => (j.notBillable ? t('jobs.list.notBillable') : '')
+  const totals = [t('jobs.stats.jobs'), t('jobs.stats.total'), t('jobs.stats.missing'), t('jobs.sheet.notBillable')]
+  const services = new Map<string, PricedJob[]>()
+  for (const j of page.jobs) services.set(j.kind, [...(services.get(j.kind) ?? []), j])
+  const months = summary.months.map((m) => m.month)
+  const cell = (v: Tally | undefined) => (!v || v.missing + v.notBillable >= v.jobs ? null : v.amount)
   const sheets: Sheet[] = [
-    { name: t('jobs.list.title'), header: [t('jobs.sheet.client'), t('jobs.sheet.title'), t('jobs.sheet.unit'), t('jobs.sheet.kind'), t('jobs.sheet.start'), t('jobs.sheet.end'), t('jobs.sheet.amount'), t('jobs.sheet.notBillable')], money: [6], rows: page.jobs.map(j => [j.client, j.title, j.unit, jobTypeLabel(page.types.find(k => k.id === j.kind)), j.start, j.end, j.amount, j.notBillable ? t('jobs.list.notBillable') : '']) },
-    { name: t('jobsWorkflow.items'), header: [t('jobs.sheet.client'), t('jobsWorkflow.parent'), t('jobs.sheet.title'), t('jobs.sheet.unit'), t('jobs.sheet.amount')], money: [4], rows: page.jobs.flatMap(j => (j.items ?? []).map(i => [j.client, j.title, i.title, i.unit, j.notBillable ? null : i.amount ?? null])) },
-    { name: t('jobs.summary.clients'), header: [t('jobs.sheet.client'), t('jobs.stats.jobs'), t('jobs.stats.total'), t('jobs.stats.missing'), t('jobs.sheet.notBillable')], money: [2], rows: [...firms].map(([key, value]) => [key, value.count, value.minor / 100, value.missing, value.notBillable]) },
-    { name: t('jobsWorkflow.months'), header: [t('jobsWorkflow.month'), t('jobs.stats.jobs'), t('jobs.stats.total'), t('jobs.stats.missing'), t('jobs.sheet.notBillable')], money: [2], rows: [...months].sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => [key, value.count, value.minor / 100, value.missing, value.notBillable]) },
+    {
+      name: t('jobs.list.title'),
+      header: [t('jobsWorkflow.month'), t('jobs.sheet.client'), t('jobs.parent.label'), t('jobs.sheet.title'), t('jobs.sheet.unit'), t('jobs.sheet.kind'), t('jobs.sheet.subtype'), t('jobs.sheet.start'), t('jobs.sheet.end'), t('jobs.sheet.amount'), t('jobs.sheet.notBillable')],
+      money: [9],
+      rows: page.jobs.map((j) => [jobMonth(j), j.client, j.parent ?? '', j.title, j.unit, kindName(j.kind), subtypeName(j.subtype), j.occurrence?.start ?? j.start, j.occurrence?.end ?? j.end, j.amount, status(j)]),
+    },
+    {
+      name: t('jobsWorkflow.items'),
+      header: [t('jobsWorkflow.month'), t('jobs.sheet.client'), t('jobsWorkflow.parent'), t('jobs.sheet.title'), t('jobs.sheet.unit'), t('jobs.sheet.amount')],
+      money: [5],
+      rows: page.jobs.flatMap((j) => (j.items ?? []).map((i) => [jobMonth(j), j.client, j.title, i.title, i.unit, j.notBillable ? null : (i.amount ?? null)])),
+    },
+    {
+      name: t('jobs.summary.byMonth'),
+      header: [t('jobs.parent.label'), t('jobs.sheet.client'), ...months, ...totals],
+      money: [...months.map((_, i) => i + 2), months.length + 3],
+      rows: summary.groups.flatMap((g) => g.clients.map((c) => [c.parent ?? '', c.client, ...months.map((m) => cell(c.months[m])), c.jobs, c.amount, c.missing, c.notBillable])),
+    },
+    {
+      name: t('jobs.sheet.kind'),
+      header: [t('jobs.sheet.kind'), ...totals],
+      money: [2],
+      rows: [...services].map(([kind, list]) => ({ kind, ...tallyJobs(list) })).sort((a, b) => b.amount - a.amount).map((s) => [kindName(s.kind), s.jobs, s.amount, s.missing, s.notBillable]),
+    },
+    {
+      name: t('jobsWorkflow.months'),
+      header: [t('jobsWorkflow.month'), ...totals],
+      money: [2],
+      rows: summary.months.map((m) => [m.month, m.jobs, m.amount, m.missing, m.notBillable]),
+    },
   ]
   const bytes = format === 'xlsx' ? buildXlsx(sheets) : buildJobsDocx(sheets)
   await audit(ctx.db, { actorId: ctx.user.id, action: 'job.export', entityType: 'export', meta: { format, query, jobs: page.jobs.length } }).run()
-  return { bytes, filename: `jobs-${query.allMonths ? 'all' : page.period.from}.${format}` }
+  const { from, to } = page.period
+  const scope = query.allMonths ? 'all' : isSingleMonth(page.period) ? from.slice(0, 7) : isWholeMonths(page.period) ? `${from.slice(0, 7)}_${to.slice(0, 7)}` : `${from}_${to}`
+  return { bytes, filename: `jobs-${scope}.${format}` }
 }

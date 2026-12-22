@@ -1,24 +1,28 @@
 import { z } from 'zod'
 import { t } from '#/i18n'
 import { APPROVER_ROLES, normalizeApprovalRules, REQUEST_KINDS, ROLES, type ApprovalRules } from '#/lib/approvals'
-import type { JobType } from '#/lib/jobs'
-import { must } from '../auth/authorize'
+import type { JobSubtype, JobType } from '#/lib/jobs'
+import { authorize, must } from '../auth/authorize'
 import { APPROVALS_KEY, loadApprovalRules } from '../approvalRules'
 import type { Ctx } from '../ctx'
 import { audit, nowIso } from '../db/d1'
 import { writeSetting } from '../settings'
 import { commit, fail, type Fail } from '../submit'
+import { listJobSubtypes } from './jobSubtypes'
 import { listJobTypes } from './jobTypes'
 
 export interface SettingsData {
   approvals: ApprovalRules
   jobTypes: JobType[]
+  jobSubtypes: JobSubtype[]
+  money: boolean
 }
 
 export async function getSettings(ctx: Ctx): Promise<SettingsData> {
   must(ctx.user, { a: 'user.manage' })
-  const [approvals, jobTypes] = await Promise.all([loadApprovalRules(ctx.db), listJobTypes(ctx.db)])
-  return { approvals, jobTypes }
+  const money = authorize(ctx.user, { a: 'jobs.money' }).ok
+  const [approvals, jobTypes, jobSubtypes] = await Promise.all([loadApprovalRules(ctx.db), listJobTypes(ctx.db), listJobSubtypes(ctx.db, money)])
+  return { approvals, jobTypes, jobSubtypes, money }
 }
 
 const route = z.object(Object.fromEntries(ROLES.map((r) => [r, z.enum(APPROVER_ROLES)])) as Record<(typeof ROLES)[number], z.ZodEnum<{ manager: 'manager'; approver: 'approver'; owner: 'owner' }>>)

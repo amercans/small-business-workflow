@@ -1,5 +1,6 @@
 import { expenseCategoryLabel } from '#/lib/requestSchemas'
 import { formatRange } from '#/lib/leave'
+import { localDay } from '#/lib/day'
 import { lazyLabels, STATUS_KEYS } from '../i18nLabels'
 import { runtimeConfig } from '#/config/runtime'
 import { currencyLabel } from '#/lib/money'
@@ -20,6 +21,9 @@ const monthRange = (month: string) => {
   const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
   return { from: `${month}-01`, to: `${next}-01` }
 }
+
+const SUBMITTED_NEAR = `r.submitted_at >= date(?, '-1 day') AND r.submitted_at < date(?, '+1 day')`
+const inLocalMonth = (timestamp: string, month: string) => localDay(timestamp).startsWith(month)
 
 export const validMonth = (m: unknown): m is string => typeof m === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(m)
 
@@ -188,16 +192,16 @@ export async function expenseReport(ctx: Ctx, month: string): Promise<ExpenseRep
       .all<{ rid: string; expense_date: string; display_name: string; project: string | null; category: string; description: string | null; currency: string; amount_minor: number; amount_base_minor: number; doc_no: string | null; vat_minor: number | null; status: string }>(),
     ctx.db
       .prepare(
-        `SELECT r.id, u.display_name, r.title, a.amount_minor, a.needed_on, r.status,
+        `SELECT r.id, r.submitted_at, u.display_name, r.title, a.amount_minor, a.needed_on, r.status,
                 CASE WHEN a.travel_request_id IS NULL OR EXISTS (SELECT 1 FROM advance_closures c WHERE c.advance_request_id = r.id) THEN 0 ELSE
                 a.amount_minor - COALESCE((SELECT SUM(al.amount_minor) FROM advance_allocations al JOIN requests e ON e.id = al.expense_request_id
                                            WHERE al.advance_request_id = r.id AND e.status IN ('approved','paid')), 0) END AS open_minor
          FROM advance_requests a JOIN requests r ON r.id = a.request_id JOIN users u ON u.id = r.requester_id
-         WHERE r.status IN ('pending','approved','paid') AND substr(r.submitted_at, 1, 10) >= ? AND substr(r.submitted_at, 1, 10) < ?
+         WHERE r.status IN ('pending','approved','paid') AND ${SUBMITTED_NEAR}
          ORDER BY r.submitted_at`,
       )
       .bind(from, to)
-      .all<{ id: string; display_name: string; title: string; amount_minor: number; needed_on: string; status: string; open_minor: number }>(),
+      .all<{ id: string; submitted_at: string; display_name: string; title: string; amount_minor: number; needed_on: string; status: string; open_minor: number }>(),
     ctx.db
       .prepare(
         `SELECT u.display_name, MIN(r.paid_at) AS since,
@@ -224,8 +228,8 @@ export async function expenseReport(ctx: Ctx, month: string): Promise<ExpenseRep
     status: STATUS_TR[i.status],
   }))
   const decided = lines.filter((l) => l.status !== STATUS_TR.pending)
-  const advances = advs.results.map((a) => ({ requestId: a.id, name: a.display_name, title: a.title, amount: a.amount_minor / 100, neededOn: a.needed_on, status: STATUS_TR[a.status], open: a.status === 'paid' ? a.open_minor / 100 : 0 }))
-  const openList = open.results.map((o) => ({ name: o.display_name, open: o.open_minor / 100, since: o.since.slice(0, 10) }))
+  const advances = advs.results.filter((a) => inLocalMonth(a.submitted_at, month)).map((a) => ({ requestId: a.id, name: a.display_name, title: a.title, amount: a.amount_minor / 100, neededOn: a.needed_on, status: STATUS_TR[a.status], open: a.status === 'paid' ? a.open_minor / 100 : 0 }))
+  const openList = open.results.map((o) => ({ name: o.display_name, open: o.open_minor / 100, since: localDay(o.since) }))
   return {
     month,
     lines,
@@ -283,13 +287,13 @@ export async function purchaseTravelReport(ctx: Ctx, month: string): Promise<Pur
   const [pur, trv] = await Promise.all([
     ctx.db
       .prepare(
-        `SELECT r.id, substr(r.submitted_at, 1, 10) AS day, u.display_name, p.item_name, p.category, p.license_period, p.quantity, p.estimated_minor, r.status
+        `SELECT r.id, r.submitted_at, u.display_name, p.item_name, p.category, p.license_period, p.quantity, p.estimated_minor, r.status
          FROM purchase_requests p JOIN requests r ON r.id = p.request_id JOIN users u ON u.id = r.requester_id
-         WHERE r.status <> 'draft' AND r.status <> 'cancelled' AND substr(r.submitted_at, 1, 10) >= ? AND substr(r.submitted_at, 1, 10) < ?
+         WHERE r.status <> 'draft' AND r.status <> 'cancelled' AND ${SUBMITTED_NEAR}
          ORDER BY r.submitted_at`,
       )
       .bind(from, to)
-      .all<{ id: string; day: string; display_name: string; item_name: string; category: keyof typeof PURCHASE_LABEL; license_period: keyof typeof PERIOD_LABEL_TR | null; quantity: number; estimated_minor: number; status: string }>(),
+      .all<{ id: string; submitted_at: string; display_name: string; item_name: string; category: keyof typeof PURCHASE_LABEL; license_period: keyof typeof PERIOD_LABEL_TR | null; quantity: number; estimated_minor: number; status: string }>(),
     ctx.db
       .prepare(
         `SELECT r.id, u.display_name, t.destination, t.start_date, t.end_date, t.purpose, r.project, t.transport, t.estimated_budget_minor, r.status,
@@ -302,9 +306,9 @@ export async function purchaseTravelReport(ctx: Ctx, month: string): Promise<Pur
       .bind(to, from)
       .all<{ id: string; display_name: string; destination: string; start_date: string; end_date: string; purpose: string; project: string | null; transport: keyof typeof TRANSPORT_LABEL; estimated_budget_minor: number | null; status: string; adv: number }>(),
   ])
-  const purchases = pur.results.map((p) => ({
+  const purchases = pur.results.filter((p) => inLocalMonth(p.submitted_at, month)).map((p) => ({
     requestId: p.id,
-    date: p.day,
+    date: localDay(p.submitted_at),
     name: p.display_name,
     item: p.item_name,
     category: p.license_period ? `${PURCHASE_LABEL[p.category]} · ${PERIOD_LABEL_TR[p.license_period]}` : PURCHASE_LABEL[p.category],
@@ -363,7 +367,7 @@ export async function reportSheets(ctx: Ctx, kind: 'leave' | 'expense' | 'purcha
         {
           name: t('exports.sheets.balance', { year: r.year }),
           header: [c('person'), c('role'), c('entitled'), c('usedBefore'), c('used'), c('pending'), c('left'), c('excuseDays'), c('sickDays'), c('unpaidDays'), c('otherDays'), c('statement')],
-          rows: r.balances.map((b) => [b.name, b.role, b.entitled, b.usedBefore, b.used, b.pending, b.left, b.other.excuse, b.other.sick, b.other.unpaid, b.other.other, b.statementAt ? d(b.statementAt.slice(0, 10)) : '']),
+          rows: r.balances.map((b) => [b.name, b.role, b.entitled, b.usedBefore, b.used, b.pending, b.left, b.other.excuse, b.other.sick, b.other.unpaid, b.other.other, b.statementAt ? d(localDay(b.statementAt)) : '']),
         },
         {
           name: t('exports.sheets.leaves', { month }),

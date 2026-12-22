@@ -1,3 +1,4 @@
+import { localDay } from '#/lib/day'
 import { currentLocale, forLocale, type MessageKey } from '#/i18n'
 import { isLocale, type Locale } from '#/i18n/locales'
 import { readLimitedForm } from './auth/routes'
@@ -65,7 +66,7 @@ async function pendingSummary(db: Db, user: AuthUser, t: TokenRow, l: Tr): Promi
     }
   } else {
     if (r.total_base_minor != null) rows.push([l.t('actionLink.row.amount'), mailMoney(l.locale, r.total_base_minor)])
-    if (r.submitted_at) rows.push([l.t('actionLink.row.submitted'), mailDay(l.locale, r.submitted_at.slice(0, 10))])
+    if (r.submitted_at) rows.push([l.t('actionLink.row.submitted'), mailDay(l.locale, localDay(r.submitted_at))])
   }
   return { title: l.t('actionLink.requestTitle', { kind }), rows }
 }

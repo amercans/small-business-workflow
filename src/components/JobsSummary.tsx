@@ -1,83 +1,87 @@
-import type { ReactNode } from 'react'
-import { DataList, type Column } from '#/components/DataList'
-import type { JobsSummary } from '#/data/jobs'
+import { shortMonthYear } from '#/components/JobPeriodPicker'
+import type { JobsTotals, Tally } from '#/lib/jobStats'
 import { formatMoney, formatMoneyRounded } from '#/lib/money'
 import { t, tn } from '#/i18n'
 
 const tl = (n: number) => (Number.isInteger(n) ? formatMoneyRounded(n) : formatMoney(n))
 
-type FirmRow = JobsSummary['firms'][number]
-
-function Amount({ amount, missing, notBillable, jobs }: { amount: number; missing: number; notBillable: number; jobs: number }) {
+function Amount({ value, strong }: { value: Tally | undefined; strong?: boolean }) {
+  if (!value) return <span className="text-faint-2">—</span>
+  const { amount, missing, notBillable, jobs } = value
   return (
     <span className="block">
-      {missing + notBillable >= jobs ? <span className="text-faint-2">—</span> : <b className="num text-ui font-semibold">{tl(amount)}</b>}
-      <small className="mt-0.5 block min-h-4 whitespace-nowrap text-micro font-medium">
-        {missing > 0 && <span className="text-blue-ink">{tn('jobs.summary.missing', missing)}</span>}
-        {missing > 0 && notBillable > 0 && <span className="text-faint"> · </span>}
-        {notBillable > 0 && <span className="text-faint">{tn('jobs.summary.notBillable', notBillable)}</span>}
-        {missing === 0 && notBillable === 0 && '\u00a0'}
-      </small>
+      {missing + notBillable >= jobs ? <span className="text-faint-2">—</span> : <span className={`num ${strong ? 'font-semibold text-ink' : 'text-muted'}`}>{tl(amount)}</span>}
+      {(missing > 0 || notBillable > 0) && (
+        <small className="mt-0.5 block text-micro font-medium">
+          {missing > 0 && <span className="text-blue-ink">{tn('jobs.summary.missing', missing)}</span>}
+          {missing > 0 && notBillable > 0 && <span className="text-faint"> · </span>}
+          {notBillable > 0 && <span className="text-faint">{tn('jobs.summary.notBillable', notBillable)}</span>}
+        </small>
+      )}
     </span>
   )
 }
 
-function Bar({ value, max }: { value: number; max: number }) {
-  return (
-    <span aria-hidden="true" className="block h-1.75 overflow-hidden rounded-full bg-kar-line-2">
-      <span className="block h-full rounded-full bg-blue-ink/85" style={{ width: `${max > 0 ? Math.max(3, (value / max) * 100) : 0}%` }} />
-    </span>
-  )
-}
+export function JobsSummaryView({ data, onPickClient }: { data: JobsTotals; onPickClient: (client: string) => void }) {
+  const months = data.months.map((m) => m.month)
+  const wide = months.length > 1
+  const max = Math.max(0, ...data.groups.map((g) => g.amount))
+  const head = 'px-3 py-2.5 text-micro font-medium text-faint'
+  const cell = 'px-3 py-3 text-right align-top text-ui whitespace-nowrap'
+  const first = 'sticky left-0 z-1 max-w-56 min-w-36 bg-[color-mix(in_srgb,var(--color-snow-hi)_25%,#fff)] py-3 pr-3 pl-4.5 text-left align-top sm:min-w-56'
 
-function Panel({ title, note, children }: { title: string; note: ReactNode; children: ReactNode }) {
+  const row = (key: string, name: string, value: JobsTotals['groups'][number] | JobsTotals['firms'][number], kind: 'group' | 'child' | 'single') => (
+    <tr key={key} className="border-t border-kar-line-2">
+      <th scope="row" className={`${first} ${kind === 'child' ? 'pl-8.5!' : ''}`}>
+        <button type="button" data-k={`firm-${name}`} onClick={() => onPickClient(name)} className={`block max-w-full cursor-pointer truncate text-left text-ui hover:underline ${kind === 'child' ? 'font-normal text-muted' : 'font-semibold text-ink'}`}>
+          {name}
+        </button>
+      </th>
+      <td className={`${cell} num text-muted`}>{value.jobs}</td>
+      {wide && months.map((m) => <td key={m} className={cell}><Amount value={value.months[m]} strong={kind === 'group'} /></td>)}
+      {!wide && (
+        <td className="w-1/3 px-3 py-4.5 align-top max-sm:hidden">
+          <span aria-hidden="true" className="block h-1.75 overflow-hidden rounded-full bg-kar-line-2">
+            <span className={`block h-full rounded-full ${kind === 'child' ? 'bg-blue-ink/40' : 'bg-blue-ink/85'}`} style={{ width: `${max > 0 && value.amount > 0 ? Math.max(2, (value.amount / max) * 100) : 0}%` }} />
+          </span>
+        </td>
+      )}
+      <td className={`${cell} pr-4.5`}><Amount value={value} strong={kind !== 'child'} /></td>
+    </tr>
+  )
+
   return (
-    <section className="min-w-0">
-      <div className="mb-2.5 flex items-baseline justify-between gap-3 px-1">
-        <h2 className="text-tile font-semibold">{title}</h2>
-        <span className="text-small text-faint">{note}</span>
+    <>
+      <div tabIndex={0} role="region" aria-label={t('jobs.summary.byMonth')} className="overflow-x-auto">
+        <table className="w-full border-collapse">
+          <caption className="sr-only">{t('jobs.summary.byMonth')}</caption>
+          <thead>
+            <tr>
+              <th scope="col" className={`${head} sticky left-0 z-1 bg-[color-mix(in_srgb,var(--color-snow-hi)_25%,#fff)] pl-4.5 text-left`}>{t('jobs.summary.client')}</th>
+              <th scope="col" className={`${head} text-right`}>{t('jobs.summary.jobs')}</th>
+              {wide && months.map((m) => <th key={m} scope="col" className={`${head} text-right whitespace-nowrap`}>{shortMonthYear(m)}</th>)}
+              {!wide && <td className="max-sm:hidden" />}
+              <th scope="col" className={`${head} pr-4.5 text-right`}>{wide ? t('jobs.summary.total') : t('jobs.summary.amount')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.groups.flatMap((g) => {
+              const nested = g.clients.length > 1 || g.clients[0].client !== g.name
+              return [row(`g-${g.name}`, g.name, g, nested ? 'group' : 'single'), ...(nested ? g.clients.map((c) => row(`c-${c.client}`, c.client, c, 'child')) : [])]
+            })}
+          </tbody>
+          <tfoot>
+            <tr className="border-t border-kar-line">
+              <th scope="row" className={`${first} text-ui font-semibold`}>{t('jobs.summary.total')}</th>
+              <td className={`${cell} num font-semibold`}>{data.jobs}</td>
+              {wide && data.months.map((m) => <td key={m.month} className={cell}><Amount value={m} strong /></td>)}
+              {!wide && <td className="max-sm:hidden" />}
+              <td className={`${cell} pr-4.5`}><Amount value={data} strong /></td>
+            </tr>
+          </tfoot>
+        </table>
       </div>
-      {children}
-    </section>
-  )
-}
-
-export function JobsSummaryView({ data, onPickClient }: { data: JobsSummary; onPickClient: (client: string) => void }) {
-  const maxFirm = Math.max(0, ...data.firms.map((f) => f.amount))
-
-  const firmCols: Column<FirmRow>[] = [
-    { key: 'client', header: t('jobs.summary.client'), primary: true, sortValue: (f) => f.client, cell: (f) => <b className="block truncate text-ui font-semibold">{f.client}</b> },
-    { key: 'jobs', header: t('jobs.summary.jobs'), right: true, sortValue: (f) => f.jobs, cell: (f) => <span className="num text-ui text-muted">{f.jobs}</span> },
-    { key: 'bar', header: '', hideOnMobile: true, cell: (f) => <Bar value={f.amount} max={maxFirm} /> },
-    { key: 'amount', header: t('jobs.summary.amount'), right: true, sortValue: (f) => f.amount, cell: (f) => <Amount amount={f.amount} missing={f.missing} notBillable={f.notBillable} jobs={f.jobs} /> },
-  ]
-  const template = 'minmax(0,1fr) 3rem minmax(0,1.4fr) 14rem'
-
-  return (
-    <div className="mt-6">
-      <Panel title={t('jobs.summary.clients')} note={tn('jobs.summary.clientCount', data.firms.length)}>
-        <DataList
-          label={t('jobs.summary.clients')}
-          rows={data.firms}
-          columns={firmCols}
-          template={template}
-          rowKey={(f) => f.client}
-          empty={t('jobs.summary.empty')}
-          renderLink={(f, cls, children) => (
-            <button type="button" data-k={`firm-${f.client}`} onClick={() => onPickClient(f.client)} className={`${cls} w-full cursor-pointer text-left`}>
-              {children}
-            </button>
-          )}
-        />
-        <p className="mt-3 px-1 text-micro text-faint">{t('jobs.summary.footnote')}</p>
-      </Panel>
-      <div className="mt-6"><Panel title={t('jobsWorkflow.months')} note="">
-        <DataList label={t('jobsWorkflow.months')} rows={data.months} columns={[
-          { key: 'month', header: t('jobsWorkflow.month'), primary: true, sortValue: row => row.month, cell: row => <b className="num">{row.month}</b> },
-          { key: 'jobs', header: t('jobs.stats.jobs'), right: true, cell: row => row.jobs },
-          { key: 'amount', header: t('jobs.stats.total'), right: true, cell: row => <Amount {...row} /> },
-        ]} template="minmax(0,1fr) 5rem minmax(0,1fr)" rowKey={row => row.month} empty={t('jobs.summary.empty')} />
-      </Panel></div>
-    </div>
+      <p className="border-t border-kar-line-2 px-4.5 py-3 text-micro text-faint">{t('jobs.summary.footnote')}</p>
+    </>
   )
 }

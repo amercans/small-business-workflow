@@ -200,6 +200,23 @@ invoice({ direction: 'out', firm: CLIENTS[0], date: '2026-11-01', net: 30_000, d
 invoice({ direction: 'out', firm: CLIENTS[1], date: '2026-11-03', net: 12_500, due: '2026-11-17', by: 'taylor' })
 invoice({ direction: 'out', firm: CLIENTS[2], date: '2026-10-12', net: 90_000, due: '2026-11-11', settled: '2026-11-09', by: 'alex' })
 
+for (const [date, firm, net, costKind] of [
+  ['2026-12-03', 'Sample Office Services', 52_000, 'overhead'],
+  ['2026-12-05', 'Example Software Studio', 18_500, 'overhead'],
+  ['2026-12-08', 'Demo Print House', 24_750, 'direct'],
+  ['2026-12-10', 'Sample Hardware Supply', 32_000, 'overhead'],
+  ['2026-12-12', 'Example Cloud Services', 8_500, 'overhead'],
+] as const) invoice({ direction: 'in', firm, date, net, by: 'taylor', costKind, file: false })
+const SALES = [545_000, 572_000, 600_000, 627_000, 655_000, 682_000, 710_000, 735_000, 762_000, 790_000, 817_500]
+SALES.forEach((total, i) => {
+  const month = `2026-${String(i + 1).padStart(2, '0')}`
+  const first = Math.round(total * 0.6)
+  invoice({ direction: 'out', firm: CLIENTS[2], date: `${month}-06`, net: first, due: `${month}-26`, settled: `${month}-24`, by: 'taylor', file: false })
+  invoice({ direction: 'out', firm: CLIENTS[3], date: `${month}-09`, net: total - first, due: `${month}-28`, settled: `${month}-27`, by: 'taylor', file: false })
+})
+invoice({ direction: 'out', firm: CLIENTS[2], date: '2026-12-04', net: 512_000, due: '2027-01-04', by: 'taylor', file: false })
+invoice({ direction: 'out', firm: CLIENTS[3], date: '2026-12-09', net: 330_000, due: '2027-01-08', by: 'taylor', file: false })
+
 const assets: { name: string; category: string; serial?: string; quantity?: number; itemId?: string; holder?: Who; since?: string }[] = [
   { name: 'Laptop', category: 'Computer', serial: 'DEMO-LT-0001', itemId: hardware.itemIds[0], holder: 'sam', since: '2026-10-12' },
   { name: 'External monitor', category: 'Display', quantity: 2, itemId: hardware.itemIds[1], holder: 'riley', since: '2026-10-12' },
@@ -226,26 +243,74 @@ for (const d of digital) {
   for (const w of d.users) ins('digital_asset_users', { asset_id: did, user_id: U[w], added_at: T0 })
 }
 
-const jobs: { client: string; title: string; kind: string; status: string; start: string; end: string | null; amount: number | null; members: [Who, number][] }[] = [
-  { client: CLIENTS[0], title: 'Onboarding guide', kind: 'design', status: 'done', start: '2026-10-01', end: '2026-10-24', amount: 30_000, members: [['sam', 6000], ['taylor', 4000]] },
-  { client: CLIENTS[1], title: 'Website maintenance, November', kind: 'support', status: 'active', start: '2026-11-01', end: '2026-11-30', amount: 12_500, members: [['riley', 10000]] },
+const HOTEL = 'Lakeside Demo Hotel'
+const CAFE = 'Lakeside Demo Cafe'
+const SUBTYPES = {
+  logo: ['design', 'Logo design', 18_000],
+  brochure: ['design', 'Brochure', 12_000],
+  campaign: ['design', 'Campaign visuals', 32_000],
+  landing: ['development', 'Landing page', 28_000],
+  care: ['support', 'Website care', null],
+  newsletter: ['marketing', 'Newsletter', 8_000],
+  social: ['marketing', 'Social media', null],
+  workshop: ['consulting', 'Workshop', 9_250],
+} as const
+const S = {} as Record<keyof typeof SUBTYPES, string>
+Object.entries(SUBTYPES).forEach(([key, [type, label, base]], i) => {
+  const sid = (S[key as keyof typeof SUBTYPES] = id('84'))
+  ins('job_subtypes', { id: sid, type_id: type, label, base_minor: base === null ? null : minor(base), sort: (i + 1) * 10, created_at: T0, created_by: U.alex, updated_at: T0, updated_by: U.alex })
+})
+for (const client of [HOTEL, CAFE]) ins('job_client_preferences', { client, not_billable: 0, parent: CLIENTS[2], updated_by: U.taylor, updated_at: T0 })
+
+interface DemoJob {
+  client: string
+  title: string
+  kind: string
+  start: string
+  end: string | null
+  amount: number | null
+  subtype?: keyof typeof SUBTYPES
+  effort?: number
+  status?: string
+  contract?: boolean
+  items?: [string, number][]
+  members?: [Who, number][]
+}
+const jobs: DemoJob[] = [
+  { client: CLIENTS[0], title: 'Design retainer', kind: 'design', subtype: 'campaign', start: '2026-02-01', end: '2027-01-31', amount: 30_000, contract: true },
+  { client: CLIENTS[1], title: 'Website maintenance', kind: 'support', subtype: 'care', start: '2026-05-01', end: '2026-12-31', amount: 12_500, contract: true, members: [['riley', 10000]] },
+  { client: HOTEL, title: 'Social media management', kind: 'marketing', subtype: 'social', start: '2026-10-01', end: '2027-03-31', amount: 24_000, contract: true },
+  { client: CLIENTS[0], title: 'Newsletter campaign', kind: 'marketing', subtype: 'newsletter', effort: 1, start: '2026-08-10', end: '2026-08-28', amount: 8_000, members: [['sam', 10000]] },
+  { client: CLIENTS[0], title: 'Onboarding guide', kind: 'design', start: '2026-10-01', end: '2026-10-24', amount: 30_000, members: [['sam', 6000], ['taylor', 4000]] },
+  { client: CAFE, title: 'Seasonal menu', kind: 'design', subtype: 'brochure', effort: 1.5, start: '2026-10-05', end: '2026-10-16', amount: 18_000 },
+  { client: HOTEL, title: 'Booking page', kind: 'development', subtype: 'landing', effort: 2, start: '2026-10-26', end: '2026-11-20', amount: 56_000 },
+  { client: CLIENTS[3], title: 'Logo refresh', kind: 'design', subtype: 'logo', effort: 2, start: '2026-11-02', end: '2026-11-27', amount: 36_000 },
   { client: CLIENTS[2], title: 'Brand refresh, phase one', kind: 'project', status: 'active', start: '2026-09-15', end: '2026-12-20', amount: 90_000, members: [['sam', 5000], ['riley', 2500], ['taylor', 2500]] },
+  { client: CLIENTS[0], title: 'Content planning workshop', kind: 'consulting', subtype: 'workshop', effort: 2, start: '2026-12-16', end: '2026-12-17', amount: 18_500 },
+  { client: CAFE, title: 'Product launch microsite', kind: 'development', subtype: 'landing', effort: 3, start: '2026-11-30', end: '2026-12-18', amount: 84_000 },
+  { client: CLIENTS[3], title: 'Annual report layout', kind: 'design', start: '2026-12-01', end: '2026-12-21', amount: null, items: [['Cover and page layout', 26_000], ['Charts and tables', 16_000]] },
+  { client: CLIENTS[0], title: 'Winter campaign art direction', kind: 'design', subtype: 'campaign', effort: 2, start: '2026-12-02', end: '2026-12-22', amount: 64_000 },
+  { client: CLIENTS[1], title: 'Year-end newsletter', kind: 'marketing', subtype: 'newsletter', effort: 2, start: '2026-12-07', end: '2026-12-23', amount: 16_000 },
   { client: CLIENTS[3], title: 'Process review workshop', kind: 'consulting', status: 'not_started', start: '2026-12-02', end: null, amount: null, members: [['taylor', 10000]] },
-  { client: CLIENTS[0], title: 'Newsletter campaign', kind: 'marketing', status: 'done', start: '2026-08-10', end: '2026-08-28', amount: 8_000, members: [['sam', 10000]] },
 ]
 for (const j of jobs) {
   const jid = id('85')
   const created = at(`${j.start}T09:00:00Z`)
-  ins('jobs', { id: jid, client: j.client, title: j.title, kind: j.kind, status: j.status, start_date: j.start, end_date: j.end, amount_minor: j.amount === null ? null : minor(j.amount), created_by: U.taylor, updated_by: U.taylor, created_at: created, updated_at: created })
-  for (const [w, bp] of j.members) ins('job_members', { job_id: jid, user_id: U[w], share_bp: bp, added_at: created, added_by: U.taylor })
+  ins('jobs', {
+    id: jid, client: j.client, title: j.title, kind: j.kind, status: j.status ?? 'done', start_date: j.start, end_date: j.end, amount_minor: j.amount === null ? null : minor(j.amount),
+    subtype_id: j.subtype ? S[j.subtype] : null, effort_pct: j.effort ? j.effort * 100 : null, repeat_monthly: j.contract ? 1 : 0, repeat_from: j.contract ? j.start.slice(0, 7) : null, contract: j.contract ? 1 : 0,
+    created_by: U.taylor, updated_by: U.taylor, created_at: created, updated_at: created,
+  })
+  for (const [w, bp] of j.members ?? []) ins('job_members', { job_id: jid, user_id: U[w], share_bp: bp, added_at: created, added_by: U.taylor })
+  j.items?.forEach(([title, amount], sort) => ins('job_items', { id: id('86'), job_id: jid, title, amount_minor: minor(amount), sort, created_by: U.taylor, updated_by: U.taylor }))
 }
 
 const FIXED = { personnel: 410_000, office: 52_000, software: 9_500, equipment: 6_000, professional: 12_000, other: 3_500 }
-for (const m of ['2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11']) {
+for (const m of Array.from({ length: 12 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`)) {
   for (const [kind, amount] of Object.entries(FIXED)) ins('fixed_costs', { id: id('95'), month: m, kind, amount_minor: minor(amount), created_by: U.alex, updated_by: U.alex, created_at: at(`${m}-01T08:00:00Z`), updated_at: at(`${m}-01T08:00:00Z`) })
 }
 
-sql(`UPDATE finance_settings SET usd_rate_micro = ${micro('USD')}, eur_rate_micro = ${micro('EUR')}, fx_updated_on = '2026-11-20';`)
+sql(`UPDATE finance_settings SET usd_rate_micro = ${micro('USD')}, eur_rate_micro = ${micro('EUR')}, fx_updated_on = '2026-12-18';`)
 
 const sqlPath = join(APP, 'seed/demo.sql')
 writeFileSync(sqlPath, `${out.join('\n')}\n`)

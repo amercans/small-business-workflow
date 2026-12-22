@@ -197,7 +197,7 @@ describe('foreign-currency invoices', () => {
     expect(r.invoice).toMatchObject({ currency: 'USD', fxRate: 34.5, totalOrig: 120, net: 3450, total: 4140 })
     expect(t.calls).toHaveLength(1)
     expect(t.calls[0]).toContain('/202610/10102026.xml')
-    await mng.settleInvoice(w.ctx('manager'), { id: r.invoice.id, settledOn: '2026-10-20' })
+    expect(await mng.settleInvoice(w.ctx('manager'), { id: r.invoice.id, settledOn: '2026-10-20', version: 1 })).toMatchObject({ ok: true })
     expect(row(w, r.invoice.id).fx_rate_micro).toBe(34_500_000)
     await links.linkInvoice(w.ctx('manager'), { invoiceId: r.invoice.id, kind: 'job', id: w.job })
     const li = (await jobs.listJobs(w.ctx('manager'), { from: '2026-10-01', to: '2026-10-31' })).jobs[0].invoices![0]

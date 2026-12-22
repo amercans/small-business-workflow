@@ -92,7 +92,7 @@ const settleFn = createServerFn({ method: 'POST' })
   .validator((d: Record<string, unknown>) => d)
   .handler(({ data, context }) => settleSvc(context, data))
 
-export const settleInvoice = (input: { id: string; settledOn: string | null }): Promise<{ ok: true; settledOn: string | null } | FailResult> =>
+export const settleInvoice = (input: { id: string; version: number; settledOn: string | null }): Promise<{ ok: true; settledOn: string | null; version: number } | FailResult> =>
   settleFn({ data: input }).catch((e) => ({ ok: false as const, error: clientError(e) }))
 
 const updateFn = createServerFn({ method: 'POST' })

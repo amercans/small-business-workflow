@@ -9,36 +9,43 @@ Manage staff requests, client work and invoices in one self-hosted panel. Employ
 
 Runs on your own Cloudflare account with Workers, D1 and R2. Available in English and Turkish.
 
-[Try the demo locally](#local-development) · [Deploy to Cloudflare](#deploying-to-cloudflare) · [Release notes](https://github.com/amercans/small-business-workflow/releases/tag/v0.2.0)
+[Try the demo locally](#local-development) · [Deploy to Cloudflare](#deploying-to-cloudflare) · [Release notes](CHANGELOG.md)
 
 [![Monthly overview of income, costs and margin](docs/images/overview.png)](docs/images/overview.png)
 
 *The dashboard and gallery use fictional names, amounts and records.*
 
-## What's new in v0.2.0
+## What's new in v0.3.0
 
-- **Review invoices in batches.** Drop up to 20 PDFs, check the suggested fields and save each invoice. Text extraction runs in your browser.
-- **Track recurring work.** Break jobs into priced line items, repeat monthly work and export filtered results to Excel or Word.
-- **Confirm payments.** Employees can record when they receive payment for an approved expense or advance.
+**See what each client is worth, month by month.** Pick a month, a preset or any date range. The totals, the summary and the Excel and Word files always cover the same jobs as the list.
 
-Existing installations need two database migrations. [Read the upgrade steps](#upgrading-an-existing-installation) or [see the full changelog](CHANGELOG.md).
+[![Clients by month, with a parent client and its subtotals](docs/images/jobs-summary.png)](docs/images/jobs-summary.png)
+
+**Record a monthly contract once.** Give a repeating job a start and an end month. It counts in every month in between, shows its position (“month 3 of 6”) and stops by itself.
+
+[![Editing a six-month contract](docs/images/job-contract.png)](docs/images/job-contract.png)
+
+**Price new work from your own rates.** Add subcategories with a base price to each service, then choose an effort from 1× to 3×. The suggestion only fills in new one-off jobs, and you can always type your own amount.
+
+| Suggested price on a new job | Services and base prices |
+| --- | --- |
+| [![Suggested price from base price and effort](docs/images/job-pricing.png)](docs/images/job-pricing.png) | [![Service subcategories with base prices](docs/images/services.png)](docs/images/services.png) |
+
+Also new: group jobs by service or client, group related clients under a parent client, and browse jobs by month.
+
+Upgrading from v0.2.0 needs one database migration. [Read the upgrade steps](#upgrading-an-existing-installation) or [see the full changelog](CHANGELOG.md).
 
 ## Screenshots
 
 Select an image to open it at full size.
 
-| Client jobs | Invoices |
+| Client jobs | Jobs by month |
 | --- | --- |
-| [![Client jobs and prices](docs/images/jobs.png)](docs/images/jobs.png) | [![Invoice list](docs/images/invoices.png)](docs/images/invoices.png) |
-| **Approvals** | **Leave calendar** |
-| [![Requests awaiting approval](docs/images/approvals.png)](docs/images/approvals.png) | [![Team leave calendar](docs/images/calendar.png)](docs/images/calendar.png) |
-
-<details>
-<summary>Equipment and software inventory</summary>
-
-[![Equipment and software inventory](docs/images/inventory.png)](docs/images/inventory.png)
-
-</details>
+| [![Client jobs and prices](docs/images/jobs.png)](docs/images/jobs.png) | [![Jobs grouped by month](docs/images/jobs-monthly.png)](docs/images/jobs-monthly.png) |
+| **Invoices** | **Approvals** |
+| [![Invoice list](docs/images/invoices.png)](docs/images/invoices.png) | [![Requests awaiting approval](docs/images/approvals.png)](docs/images/approvals.png) |
+| **Leave calendar** | **Equipment and software** |
+| [![Team leave calendar](docs/images/calendar.png)](docs/images/calendar.png) | [![Equipment and software inventory](docs/images/inventory.png)](docs/images/inventory.png) |
 
 ## Features
 
@@ -50,7 +57,7 @@ Select an image to open it at full size.
 - **Invoices**: incoming and outgoing invoices with configurable VAT rates, TRY/USD/EUR amounts, attachments, approval of incoming invoices and links to equipment, software and jobs.
 - **Currencies**: a base currency (TRY, USD or EUR); expenses and invoices can be entered in any of the three and reports are converted to the base currency with daily rates from the Central Bank of the Republic of Türkiye (TRY base) or the European Central Bank (USD or EUR base), with manual rates as a fallback.
 - **Agreements**: contracts with renewal reminders.
-- **Jobs**: track client work by month, search across months and sort by date or amount. Management can enter prices inline, set non-billable defaults per client and export filtered records to Excel or Word. When a job has line items, their sum replaces the parent amount. A missing line amount leaves the total incomplete.
+- **Jobs**: track client work by month, preset or date range, group it by service or client, and compare clients month by month. Management can enter prices inline, set non-billable defaults per client and export the filtered jobs to Excel or Word. When a job has line items, their sum replaces the parent amount. A missing line amount leaves the total incomplete.
 - **Reports and overview**: monthly income, costs and margin, leave and expense reports, Excel exports.
 - **Accounting email (optional)**: approved requests and invoices can be forwarded to an external accountant, with a monthly invoice bundle.
 - **Accounts**: password, email magic-link or both; a fail-closed first-administrator setup; email verification; admin approval or invite links for everyone else; password reset by email or by an admin-generated link.
@@ -63,13 +70,57 @@ Management can group names for the same firm, match existing invoices and set an
 
 By default, employees with upload permission see only their own incoming invoices. Management can give all uploaders access to every incoming invoice and its attachments. A separate option copies the uploader on accounting emails for approved incoming invoices. Both options start off.
 
-## Recurring jobs
+## Working with jobs
 
-Enable monthly repetition on the original job. The first occurrence falls after both the original month and the current month. The daily scheduled task prepares the current and following months. Only line items with positive amounts carry forward. Stopping a series leaves existing occurrences in place.
+### Periods and totals
+
+A job counts in the month it ends. A job without an end date counts in the month it was added, and a monthly contract counts in each of its months. Search covers the selected period; if nothing is found, **Search all months** widens it. The search text and filters also apply to the statistics, the summary and the exports.
+
+A date range that starts or ends mid-month includes a contract month only when the last day of that month falls inside the range. In the final month, the contract's end date is used instead.
+
+### Repeating jobs and monthly contracts
+
+Turn on **Repeat monthly** on the original job. The dates decide what happens:
+
+| Dates | Result |
+| --- | --- |
+| Start and end in different months | A **monthly contract**. One record that counts once in every month, including the first and last, for up to 120 months. The amount is per month. No copies are created. |
+| Start and end in the same month, or no end date | A **rolling repeat**. The daily scheduled task creates a separate job for the current and following months until you stop it. Only line items with positive amounts carry forward. |
+
+- To finish a contract early, change its end date. Turning off the repeat makes it one job in its end month.
+- Editing or deleting a contract affects all its months, including past ones. If the price changes, end the contract and add a new one from the next month.
+- The app refuses a contract that overlaps another repeat of the same job, with the same client, title and unit.
+- Stopping a rolling repeat leaves the jobs it already created in place.
+
+### Services and suggested prices
+
+An administrator manages services and their subcategories under **Settings**. A base price is optional and is the price at 1× effort. When a manager adds a one-off billable job without line items, the app suggests base price × effort. A typed amount always wins, and saved jobs keep their amount when a base price or effort changes. If a base price changes while someone is adding a job, the app asks them to check the new suggestion before saving.
+
+Only people who can see job amounts can see or change base prices. An administrator without that access can still rename and archive subcategories.
+
+### Parent clients
+
+Open a job, enter a **Parent client** and save the client preference. Lists, filters and summaries then group the related clients. Parents are one level deep.
 
 ## Upgrading an existing installation
 
-Back up the database and keep your current configuration. Run `npm ci`, apply pending migrations with `npm run db:migrate:local` for local development or `npx wrangler d1 migrations apply DB --remote` for the deployed database, then deploy the matching application version. Avoid `db:reset` on an existing installation because it deletes local data.
+1. Back up the deployed database and keep your current configuration:
+
+   ```bash
+   npx wrangler d1 export DB --remote --output=backup.sql
+   ```
+
+2. Get the new version and run `npm ci`.
+3. Apply the pending migrations with `npx wrangler d1 migrations apply DB --remote`, or `npm run db:migrate:local` for local development.
+4. Deploy straight afterwards with `npm run deploy`.
+
+Avoid `db:reset` on an existing installation because it deletes local data. `backup.sql` contains personal data, so store it safely and never commit it.
+
+Migration `0004_jobs_contracts_services.sql` adds a table, columns, indexes and an archive-only trigger. After upgrading to v0.3.0:
+
+- Existing jobs keep their amounts, dates and services. No subcategories or base prices are created for you.
+- Existing repeating jobs stay rolling repeats, even if their dates cover more than one month. A repeat you create from now on becomes a contract when its dates cover more than one month.
+- Reload any panel tabs that were open during the upgrade. Marking an invoice as paid now checks that the invoice hasn't changed since the page was loaded.
 
 ## Localization
 
@@ -100,7 +151,7 @@ npm run db:reset
 npm run dev
 ```
 
-Open http://localhost:3000. `db:reset` creates a local database with fictional demo data; the sign-in details of the demo accounts are printed at the end. To try the first-time setup instead, apply the migrations to an empty database (`npm run db:migrate:local`), keep `ADMIN_EMAIL` in `.dev.vars`, and register with that address at `/register`. In development the verification link is printed in the terminal.
+Open http://localhost:3000. To see the records shown in the gallery, select December 2026. `db:reset` creates a local database with fictional demo data; the sign-in details of the demo accounts are printed at the end. To try the first-time setup instead, apply the migrations to an empty database (`npm run db:migrate:local`), keep `ADMIN_EMAIL` in `.dev.vars`, and register with that address at `/register`. In development the verification link is printed in the terminal.
 
 Useful scripts:
 
@@ -185,7 +236,7 @@ All settings are Worker variables in `wrangler.jsonc` (`vars`), except `RESEND_A
 | `ACCOUNTING_LOCALE` | `en` | Language of accounting emails |
 | `RESEND_API_KEY` | secret | Resend API key |
 
-`CURRENCY` accepts `TRY`, `USD` or `EUR`. VAT rates, approval rules and job types are edited by an administrator in the panel.
+`CURRENCY` accepts `TRY`, `USD` or `EUR`. VAT rates, approval rules, services and subcategories are edited by an administrator in the panel.
 
 ## Roles
 
@@ -205,7 +256,3 @@ See [SECURITY.md](SECURITY.md) for the security model and how to report a vulner
 ## License
 
 [MIT](LICENSE)
-
-## Author
-
-Ahmet Mercan (@amercans)

@@ -1,5 +1,6 @@
 import { monthName, weekdayName } from '#/i18n/format'
 import { runtimeConfig } from '#/config/runtime'
+import { localDay } from '#/lib/day'
 
 const parts = (d: Date) =>
   Object.fromEntries(
@@ -8,10 +9,7 @@ const parts = (d: Date) =>
       .map((p) => [p.type, p.value]),
   ) as Record<'year' | 'month' | 'day' | 'hour' | 'minute', string>
 
-export function todayISO(now = new Date()): string {
-  const p = parts(now)
-  return `${p.year}-${p.month}-${p.day}`
-}
+export const todayISO = (now = new Date()): string => localDay(now)
 
 export function todayLong(now = new Date()): string {
   const iso = todayISO(now)

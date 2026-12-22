@@ -555,13 +555,27 @@ describe('invoices', () => {
     const r = await mng.createInvoice(s.ctx('manager'), inv({ direction: 'out', due: '2026-11-10', no: 'S1' }))
     if (!r.ok) throw new Error('fatura')
     const id = r.invoice.id
-    await rejects(mng.settleInvoice(s.ctx('employeeB'), { id, settledOn: '2026-10-15' }), 403)
-    expect(await mng.settleInvoice(s.ctx('manager'), { id, settledOn: '2026-10-05' })).toMatchObject({ ok: false, fieldErrors: { settledOn: expect.any(String) } })
-    expect(await mng.settleInvoice(s.ctx('manager'), { id, settledOn: '2026-10-30' })).toMatchObject({ ok: false, fieldErrors: { settledOn: expect.any(String) } })
-    expect(await mng.settleInvoice(s.ctx('manager'), { id, settledOn: '2026-10-15' })).toEqual({ ok: true, settledOn: '2026-10-15' })
+    await rejects(mng.settleInvoice(s.ctx('employeeB'), { id, settledOn: '2026-10-15', version: 1 }), 403)
+    expect(await mng.settleInvoice(s.ctx('manager'), { id, settledOn: '2026-10-05', version: 1 })).toMatchObject({ ok: false, fieldErrors: { settledOn: expect.any(String) } })
+    expect(await mng.settleInvoice(s.ctx('manager'), { id, settledOn: '2026-10-30', version: 1 })).toMatchObject({ ok: false, fieldErrors: { settledOn: expect.any(String) } })
+    expect(await mng.settleInvoice(s.ctx('manager'), { id, settledOn: '2026-10-15', version: 1 })).toEqual({ ok: true, settledOn: '2026-10-15', version: 2 })
     expect((await mng.listInvoices(s.ctx('manager'))).find((i) => i.id === id)?.settledOn).toBe('2026-10-15')
-    expect(await mng.settleInvoice(s.ctx('manager'), { id, settledOn: null })).toEqual({ ok: true, settledOn: null })
+    expect(await mng.settleInvoice(s.ctx('manager'), { id, settledOn: null, version: 2 })).toEqual({ ok: true, settledOn: null, version: 3 })
     expect((await mng.listInvoices(s.ctx('manager'))).find((i) => i.id === id)?.settledOn).toBeNull()
+  })
+  it('settlement needs the current version, so a second open page cannot overwrite the first', async () => {
+    const s = setup()
+    const r = await mng.createInvoice(s.ctx('manager'), inv({ direction: 'out', due: '2026-11-10', no: 'S2' }))
+    if (!r.ok) throw new Error(r.error)
+    const id = r.invoice.id
+    expect(await mng.settleInvoice(s.ctx('manager'), { id, settledOn: '2026-10-15' })).toMatchObject({ ok: false })
+    const both = await Promise.all(['2026-10-15', '2026-10-16'].map((settledOn) => mng.settleInvoice(s.ctx('manager'), { id, settledOn, version: 1 })))
+    expect(both.filter((x) => x.ok)).toHaveLength(1)
+    const saved = s.db.raw.prepare('SELECT settled_on, version FROM invoices WHERE id = ?').get(id)
+    expect(saved).toEqual({ settled_on: both[0].ok ? '2026-10-15' : '2026-10-16', version: 2 })
+    expect(await mng.settleInvoice(s.ctx('manager2'), { id, settledOn: null, version: 1 })).toMatchObject({ ok: false, error: expect.any(String) })
+    expect(s.db.raw.prepare('SELECT settled_on, version FROM invoices WHERE id = ?').get(id)).toEqual(saved)
+    expect(s.db.raw.prepare("SELECT COUNT(*) n FROM audit_log WHERE action = 'invoice.settle'").get()).toEqual({ n: 1 })
   })
 })
 
@@ -587,7 +601,7 @@ describe('user management', () => {
   })
   it('rejects emails outside the allowed domain and duplicates', async () => {
     const s = setup()
-    expect(await mng.saveUser(s.ctx('manager'), user({ email: 'x@gmail.com' }), 'ornek.test')).toMatchObject({ ok: false, fieldErrors: { email: expect.any(String) } })
+    expect(await mng.saveUser(s.ctx('manager'), user({ email: 'x@example.com' }), 'ornek.test')).toMatchObject({ ok: false, fieldErrors: { email: expect.any(String) } })
     expect(await mng.saveUser(s.ctx('manager'), user({ email: 'employeea@ornek.test' }), 'ornek.test')).toMatchObject({ ok: false, fieldErrors: { email: 'Bu e-posta zaten kayıtlı' } })
   })
   it('an admin cannot remove their own admin flag or deactivate themselves', async () => {

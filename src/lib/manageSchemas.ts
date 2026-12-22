@@ -201,6 +201,7 @@ export type FxRates = Record<Currency, number | null>
 
 export const settleSchema = z.object({
   id: z.string().length(26),
+  version: z.number().int().min(1),
   settledOn: isoDay(lt('schemas.common.dateRequired')).nullable(),
 })
 

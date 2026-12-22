@@ -6,6 +6,7 @@ import { SectionHead } from '#/components/SectionHead'
 import { Segmented } from '#/components/Segmented'
 import { loadExpenseReport, loadLeaveReport, loadPurchaseTravelReport, type ExpenseReport, type LeaveReport, type PurchaseTravelReport } from '#/data/reports'
 import { monthYear } from '#/lib/finance'
+import { localDay } from '#/lib/day'
 import { guard } from '#/lib/guard'
 import { formatDay, formatLeaveDays } from '#/lib/leave'
 import { dateLabel } from '#/data/invoices'
@@ -146,7 +147,7 @@ function LeaveView({ r, thisYear }: { r: LeaveReport; thisYear: number }) {
       right: true,
       cell: (b) =>
         b.statementAt ? (
-          <span className="text-link text-status-approved">✓ {formatDay(b.statementAt.slice(0, 10))}</span>
+          <span className="text-link text-status-approved">✓ {formatDay(localDay(b.statementAt))}</span>
         ) : b.entitled != null && r.year < thisYear ? (
           <span className="text-link text-status-pending">{t('reports.leave.waiting')}</span>
         ) : (

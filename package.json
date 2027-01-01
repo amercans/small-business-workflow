@@ -25,7 +25,7 @@
     "deploy": "npm run verify && wrangler deploy"
   },
   "dependencies": {
-    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist": "^6.0.1",
     "@tanstack/react-router": "1.171.0",
     "@tanstack/react-start": "1.170.1",
     "fflate": "0.8.4",
